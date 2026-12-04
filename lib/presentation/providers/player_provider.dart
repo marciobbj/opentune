@@ -402,6 +402,7 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
     int initialIndex = 0,
     int? playlistId,
     bool isFavoritesQueue = false,
+    bool autoPlay = true,
   }) async {
     if (queue.isEmpty) return;
     state = state.copyWith(
@@ -416,14 +417,26 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
       queue[initialIndex],
       startFromBeginning: _startQueueFromBeginning,
     );
-    await play(); // Autoplay when loading a queue
+    if (autoPlay) {
+      await play(); // Autoplay when loading a queue
+    }
   }
 
-  Future<void> addToQueue(List<Track> tracks) async {
+  Future<void> addToQueue(List<Track> tracks, {bool autoPlay = true}) async {
     if (tracks.isEmpty) return;
 
     if (state.queue.isEmpty) {
-      await loadQueue(tracks);
+      if (state.currentTrack != null && state.isPlaying) {
+        final combined = [state.currentTrack!, ...tracks];
+        state = state.copyWith(
+          queue: combined,
+          queueIndex: 0,
+          originalQueue: combined,
+          isShuffled: false,
+        );
+        return;
+      }
+      await loadQueue(tracks, autoPlay: autoPlay);
       return;
     }
 

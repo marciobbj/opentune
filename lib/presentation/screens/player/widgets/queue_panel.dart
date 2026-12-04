@@ -98,7 +98,7 @@ class QueuePanel extends StatelessWidget {
                   ),
                 ),
                 SizedBox(
-                  width: 102,
+                  width: 132,
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.end,
                     children: [
@@ -235,9 +235,14 @@ class QueuePanel extends StatelessWidget {
                     itemBuilder: (context, index) {
                       final track = queue[index];
                       final isCurrent = index == currentIndex;
+                      var occurrence = 0;
+                      for (var i = 0; i < index; i++) {
+                        if (queue[i].id == track.id) occurrence++;
+                      }
+                      final keyId = '${track.id ?? 'idx_$index'}_$occurrence';
 
                       return Dismissible(
-                        key: ValueKey(track.id ?? index),
+                        key: ValueKey(keyId),
                         direction: DismissDirection.endToStart,
                         onDismissed: (_) => onRemoveTrack?.call(index),
                         background: Container(
@@ -251,7 +256,7 @@ class QueuePanel extends StatelessWidget {
                           ),
                         ),
                         child: _QueueTrackTile(
-                          key: ValueKey('tile_${track.id ?? index}'),
+                          key: ValueKey('tile_$keyId'),
                           track: track,
                           isCurrent: isCurrent,
                           index: index,
