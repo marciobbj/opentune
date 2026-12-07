@@ -81,9 +81,10 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     });
   }
 
-  void _selectAllTracks() {
+  void _selectAllTracks([List<Track>? tracks]) {
+    final target = tracks ?? _filteredTracks;
     setState(() {
-      _selectedTrackIds.addAll(_filteredTracks.map((t) => t.id!));
+      _selectedTrackIds.addAll(target.map((t) => t.id!));
     });
   }
 
@@ -93,8 +94,11 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     });
   }
 
-  List<Track> get _selectedTracks =>
-      _allTracks.where((t) => _selectedTrackIds.contains(t.id)).toList();
+  List<Track> get _selectedTracks {
+    final activeAlbum = _findOpenedAlbum();
+    final source = activeAlbum != null ? activeAlbum.tracks : _allTracks;
+    return source.where((t) => _selectedTrackIds.contains(t.id)).toList();
+  }
 
   List<Track> get _filteredTracks {
     var tracks = List<Track>.from(_allTracks);
@@ -616,10 +620,10 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
         canPop: !_isSelectionMode && !hasOpenedAlbum,
         onPopInvokedWithResult: (didPop, _) {
           if (didPop) return;
-          if (_openedAlbumKey != null) {
-            _closeAlbum();
-          } else if (_isSelectionMode) {
+          if (_isSelectionMode) {
             _exitSelectionMode();
+          } else if (_openedAlbumKey != null) {
+            _closeAlbum();
           }
         },
         child: SafeArea(
@@ -642,7 +646,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           // Header — switches between normal and selection mode
-                          _isSelectionMode
+                          _isSelectionMode && !hasOpenedAlbum
                               ? _buildSelectionHeader()
                               : _buildNormalHeader(),
 
@@ -666,6 +670,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
                                         child: _buildContent(),
                                       ),
                                       if (_isSelectionMode &&
+                                          !hasOpenedAlbum &&
                                           _selectedTrackIds.isNotEmpty)
                                         _buildSelectionActionBar(),
                                     ],
@@ -714,6 +719,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
                             child: AlbumDetailView(
                               album: activeAlbum,
                               favorites: favorites,
+                              isSelectionMode: _isSelectionMode,
+                              selectedTrackIds: _selectedTrackIds,
                               onBack: _closeAlbum,
                               onPlayAlbum: () => _playAlbum(activeAlbum),
                               onAddAlbumToQueue: () =>
@@ -722,6 +729,13 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
                                 activeAlbum,
                                 initialIndex: index,
                               ),
+                              onEnterSelectionMode: _enterSelectionMode,
+                              onToggleTrackSelection: _toggleTrackSelection,
+                              onExitSelectionMode: _exitSelectionMode,
+                              onSelectAll: () =>
+                                  _selectAllTracks(activeAlbum.tracks),
+                              onDeselectAll: _deselectAllTracks,
+                              selectionActionBar: _buildSelectionActionBar(),
                               onToggleFavorite: (track) => ref
                                   .read(favoritesProvider.notifier)
                                   .toggle(track.id!),
@@ -1537,7 +1551,13 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
 
   void _closeAlbum() {
     if (_openedAlbumKey == null) return;
-    setState(() => _openedAlbumKey = null);
+    setState(() {
+      _openedAlbumKey = null;
+      if (_isSelectionMode) {
+        _isSelectionMode = false;
+        _selectedTrackIds.clear();
+      }
+    });
     _albumTransitionController.reverse().then((_) {
       if (mounted && _openedAlbumKey == null) {
         setState(() => _cachedOpenedAlbum = null);

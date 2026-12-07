@@ -526,5 +526,39 @@ void main() {
       expect(find.text('ALL TRACKS'), findsOneWidget);
       expect(find.text('Bohemian Rhapsody'), findsOneWidget);
     });
+
+    testWidgets(
+      'supports multi-selection inside an album and bulk adding to a playlist',
+      (tester) async {
+        final fakePlayer = _FakePlayerNotifier();
+        await pumpHost(tester, fakePlayer);
+
+        await tester.tap(find.text('Albums'));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('A Night at the Opera'));
+        await tester.pumpAndSettle();
+
+        // Long-press a track to enter multi-selection mode
+        await tester.longPress(find.text('Bohemian Rhapsody'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('1 selected'), findsOneWidget);
+        expect(find.text('Playlist'), findsOneWidget);
+
+        // "All" selects only the 2 tracks of this album (not Abbey Road's track)
+        await tester.tap(find.text('All'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('2 selected'), findsOneWidget);
+        expect(find.text('None'), findsOneWidget);
+
+        // Open bulk "Playlist" sheet
+        await tester.tap(find.text('Playlist'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Add 2 tracks to playlist'), findsOneWidget);
+      },
+    );
   });
 }
