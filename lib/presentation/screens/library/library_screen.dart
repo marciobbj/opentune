@@ -1,21 +1,25 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui';
 import 'package:audio_metadata_reader/audio_metadata_reader.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/bookmark_service.dart';
 import '../../../data/datasources/local_database.dart';
+import '../../../domain/entities/album_group.dart';
 import '../../../domain/entities/playlist.dart';
 import '../../../domain/entities/track.dart';
 import '../../providers/player_provider.dart';
 import '../../providers/navigation_provider.dart';
 import '../../providers/favorites_provider.dart';
 import '../../shared/edit_track_dialog.dart';
+import 'album_detail_screen.dart';
 import 'playlist_detail_screen.dart';
+import 'widgets/library_track_tile.dart';
 
 enum TrackSortField { title, artist, album, dateAdded }
 
@@ -26,7 +30,10 @@ class LibraryScreen extends ConsumerStatefulWidget {
   ConsumerState<LibraryScreen> createState() => _LibraryScreenState();
 }
 
-class _LibraryScreenState extends ConsumerState<LibraryScreen> {
+class _LibraryScreenState extends ConsumerState<LibraryScreen>
+    with SingleTickerProviderStateMixin {
+  static const String _groupModePrefsKey = 'library_group_mode';
+
   List<Playlist> _playlists = [];
   List<Track> _allTracks = [];
   bool _isLoading = true;
@@ -34,6 +41,16 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   String _searchQuery = '';
   TrackSortField _sortField = TrackSortField.artist;
   bool _sortAscending = false;
+  LibraryGroupMode _groupMode = LibraryGroupMode.tracks;
+  AlbumSortField _albumSortField = AlbumSortField.artist;
+  bool _albumSortAscending = true;
+
+  // In-tab opened album state & slide transition
+  String? _openedAlbumKey;
+  AlbumGroup? _cachedOpenedAlbum;
+  late final AnimationController _albumTransitionController;
+  late final Animation<Offset> _albumSlideIn;
+  late final Animation<Offset> _librarySlideBack;
 
   // Multi-select state
   bool _isSelectionMode = false;
@@ -114,14 +131,84 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     return tracks;
   }
 
+  List<AlbumGroup> get _allAlbums => AlbumGroup.groupTracks(
+    _allTracks,
+    sortField: _albumSortField,
+    ascending: _albumSortAscending,
+  );
+
   @override
   void initState() {
     super.initState();
+    _albumTransitionController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 260),
+      reverseDuration: const Duration(milliseconds: 220),
+    );
+    final curved = CurvedAnimation(
+      parent: _albumTransitionController,
+      curve: Curves.easeOutCubic,
+      reverseCurve: Curves.easeInCubic,
+    );
+    _albumSlideIn = Tween<Offset>(
+      begin: const Offset(1.0, 0.0),
+      end: Offset.zero,
+    ).animate(curved);
+    _librarySlideBack = Tween<Offset>(
+      begin: Offset.zero,
+      end: const Offset(-0.18, 0.0),
+    ).animate(curved);
+    _loadGroupMode();
     _loadData();
+  }
+
+  AlbumGroup? _findOpenedAlbum() {
+    if (_openedAlbumKey == null) return null;
+    for (final album in _allAlbums) {
+      if (album.key == _openedAlbumKey) {
+        _cachedOpenedAlbum = album;
+        return album;
+      }
+    }
+    return null;
+  }
+
+  Future<void> _loadGroupMode() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getString(_groupModePrefsKey);
+      if (saved == null || !mounted) return;
+      final parsed = LibraryGroupMode.values.firstWhere(
+        (m) => m.name == saved,
+        orElse: () => LibraryGroupMode.tracks,
+      );
+      if (parsed != _groupMode) {
+        setState(() => _groupMode = parsed);
+      }
+    } catch (_) {
+      // Ignore preference read errors (e.g. in environments without storage)
+    }
+  }
+
+  void _setGroupMode(LibraryGroupMode mode) {
+    if (_groupMode == mode) return;
+    setState(() {
+      _groupMode = mode;
+      if (mode == LibraryGroupMode.albums && _isSelectionMode) {
+        _isSelectionMode = false;
+        _selectedTrackIds.clear();
+      }
+    });
+    unawaited(
+      SharedPreferences.getInstance()
+          .then((prefs) => prefs.setString(_groupModePrefsKey, mode.name))
+          .catchError((_) => false),
+    );
   }
 
   @override
   void dispose() {
+    _albumTransitionController.dispose();
     _searchController.dispose();
     super.dispose();
   }
@@ -170,6 +257,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           _allTracks = validTracks;
           _isLoading = false;
         });
+        if (_openedAlbumKey != null && _findOpenedAlbum() == null) {
+          _closeAlbum();
+        }
         // Playlist membership may have changed (e.g. tracks added to Favorites
         // via "Add to playlist" or removed tracks), so resync the stars.
         await ref.read(favoritesProvider.notifier).refresh();
@@ -516,46 +606,140 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   Widget build(BuildContext context) {
     // Keep playlist counts (e.g. Favorites) in sync when stars change anywhere.
     ref.listen<Set<int>>(favoritesProvider, (prev, next) => _reloadPlaylists());
+    final favorites = ref.watch(favoritesProvider);
+    final activeAlbum = _findOpenedAlbum() ?? _cachedOpenedAlbum;
+    final hasOpenedAlbum = _openedAlbumKey != null;
 
     return Scaffold(
       backgroundColor: context.colors.bgDarkest,
       body: PopScope(
-        canPop: !_isSelectionMode,
+        canPop: !_isSelectionMode && !hasOpenedAlbum,
         onPopInvokedWithResult: (didPop, _) {
-          if (!didPop && _isSelectionMode) _exitSelectionMode();
+          if (didPop) return;
+          if (_openedAlbumKey != null) {
+            _closeAlbum();
+          } else if (_isSelectionMode) {
+            _exitSelectionMode();
+          }
         },
         child: SafeArea(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // Header — switches between normal and selection mode
-              _isSelectionMode ? _buildSelectionHeader() : _buildNormalHeader(),
-
-              // Content
-              Expanded(
-                child: _isLoading
-                    ? Center(
-                        child: CircularProgressIndicator(
-                          color: Theme.of(context).colorScheme.primary,
-                        ),
-                      )
-                    : Stack(
+          child: ClipRect(
+            child: Stack(
+              children: [
+                AnimatedBuilder(
+                  animation: _albumTransitionController,
+                  builder: (context, child) {
+                    return Offstage(
+                      offstage: _albumTransitionController.value == 1.0,
+                      child: child,
+                    );
+                  },
+                  child: SlideTransition(
+                    position: _librarySlideBack,
+                    child: IgnorePointer(
+                      ignoring: hasOpenedAlbum,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          RefreshIndicator(
-                            onRefresh: _loadData,
-                            color: Theme.of(context).colorScheme.primary,
-                            child: _buildContent(),
+                          // Header — switches between normal and selection mode
+                          _isSelectionMode
+                              ? _buildSelectionHeader()
+                              : _buildNormalHeader(),
+
+                          // Content
+                          Expanded(
+                            child: _isLoading
+                                ? Center(
+                                    child: CircularProgressIndicator(
+                                      color: Theme.of(
+                                        context,
+                                      ).colorScheme.primary,
+                                    ),
+                                  )
+                                : Stack(
+                                    children: [
+                                      RefreshIndicator(
+                                        onRefresh: _loadData,
+                                        color: Theme.of(
+                                          context,
+                                        ).colorScheme.primary,
+                                        child: _buildContent(),
+                                      ),
+                                      if (_isSelectionMode &&
+                                          _selectedTrackIds.isNotEmpty)
+                                        _buildSelectionActionBar(),
+                                    ],
+                                  ),
                           ),
-                          if (_isSelectionMode && _selectedTrackIds.isNotEmpty)
-                            _buildSelectionActionBar(),
                         ],
                       ),
-              ),
-            ],
+                    ),
+                  ),
+                ),
+
+                // Subtle backdrop dimming + slide-left in-tab album detail view
+                AnimatedBuilder(
+                  animation: _albumTransitionController,
+                  builder: (context, child) {
+                    final t = _albumTransitionController.value;
+                    if (t == 0 && !hasOpenedAlbum) {
+                      return const SizedBox.shrink();
+                    }
+                    return Stack(
+                      children: [
+                        IgnorePointer(
+                          child: ColoredBox(
+                            color: Colors.black.withValues(alpha: 0.28 * t),
+                            child: const SizedBox.expand(),
+                          ),
+                        ),
+                        ?child,
+                      ],
+                    );
+                  },
+                  child: activeAlbum == null
+                      ? null
+                      : SlideTransition(
+                          position: _albumSlideIn,
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withValues(alpha: 0.35),
+                                  blurRadius: 24,
+                                  offset: const Offset(-6, 0),
+                                ),
+                              ],
+                            ),
+                            child: AlbumDetailView(
+                              album: activeAlbum,
+                              favorites: favorites,
+                              onBack: _closeAlbum,
+                              onPlayAlbum: () => _playAlbum(activeAlbum),
+                              onAddAlbumToQueue: () =>
+                                  _addAlbumToQueue(activeAlbum),
+                              onPlayTrack: (index) => _playAlbum(
+                                activeAlbum,
+                                initialIndex: index,
+                              ),
+                              onToggleFavorite: (track) => ref
+                                  .read(favoritesProvider.notifier)
+                                  .toggle(track.id!),
+                              onAddTrackToQueue: _addTrackToQueue,
+                              onAddTrackToPlaylist: _showAddToPlaylistDialog,
+                              onEditTrack: _editTrackMetadata,
+                              onCopyMetadata: _copyMetadataFromTrack,
+                              onRemoveTrack: _removeTrackFromLibrary,
+                            ),
+                          ),
+                        ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
-      floatingActionButton: _isSelectionMode
+      floatingActionButton: _isSelectionMode || hasOpenedAlbum
           ? null
           : FloatingActionButton.extended(
               onPressed: _showCreatePlaylistDialog,
@@ -782,6 +966,17 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
 
   Widget _buildContent() {
     final favorites = ref.watch(favoritesProvider);
+    final filteredTracks = _filteredTracks;
+    final isAlbumMode = _groupMode == LibraryGroupMode.albums;
+    final allAlbums = isAlbumMode ? _allAlbums : const <AlbumGroup>[];
+    final filteredAlbums = isAlbumMode
+        ? AlbumGroup.groupTracks(
+            filteredTracks,
+            sortField: _albumSortField,
+            ascending: _albumSortAscending,
+          )
+        : const <AlbumGroup>[];
+
     return CustomScrollView(
       slivers: [
         // Playlists Section
@@ -837,31 +1032,52 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
             ),
           ),
 
-        // All tracks section header
+        // All tracks / Albums section header with mode switcher
         SliverToBoxAdapter(
           child: Padding(
-            padding: EdgeInsets.fromLTRB(20, 24, 20, 8),
+            padding: const EdgeInsets.fromLTRB(20, 24, 16, 8),
             child: Row(
               children: [
-                Text(
-                  'ALL TRACKS',
-                  style: TextStyle(
-                    color: context.colors.textMuted,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: 1.5,
+                Expanded(
+                  child: Row(
+                    children: [
+                      Text(
+                        isAlbumMode ? 'ALBUMS' : 'ALL TRACKS',
+                        style: TextStyle(
+                          color: context.colors.textMuted,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: 1.5,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          isAlbumMode
+                              ? (_searchQuery.isNotEmpty
+                                    ? '${filteredAlbums.length} of ${allAlbums.length}'
+                                    : '${allAlbums.length}')
+                              : (_searchQuery.isNotEmpty
+                                    ? '${filteredTracks.length} of ${_allTracks.length}'
+                                    : '${_allTracks.length}'),
+                          style: TextStyle(
+                            color: context.colors.textMuted.withValues(
+                              alpha: 0.6,
+                            ),
+                            fontSize: 11,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                const SizedBox(width: 8),
-                Text(
-                  _searchQuery.isNotEmpty
-                      ? '${_filteredTracks.length} of ${_allTracks.length}'
-                      : '${_allTracks.length}',
-                  style: TextStyle(
-                    color: context.colors.textMuted.withValues(alpha: 0.6),
-                    fontSize: 11,
+                if (_allTracks.isNotEmpty)
+                  _GroupModeToggle(
+                    mode: _groupMode,
+                    onChanged: _setGroupMode,
                   ),
-                ),
               ],
             ),
           ),
@@ -895,7 +1111,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           SliverToBoxAdapter(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(16, 2, 16, 4),
-              child: _buildSortControls(),
+              child: isAlbumMode
+                  ? _buildAlbumSortControls()
+                  : _buildSortControls(),
             ),
           ),
 
@@ -903,7 +1121,46 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
 
         if (_allTracks.isEmpty)
           SliverToBoxAdapter(child: _buildEmptyTracks())
-        else if (_filteredTracks.isEmpty)
+        else if (isAlbumMode)
+          if (filteredAlbums.isEmpty)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 20,
+                  vertical: 24,
+                ),
+                child: Center(
+                  child: Text(
+                    'No albums match your search',
+                    style: TextStyle(
+                      color: context.colors.textMuted,
+                      fontSize: 14,
+                    ),
+                  ),
+                ),
+              ),
+            )
+          else
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 100),
+              sliver: SliverGrid(
+                gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                  maxCrossAxisExtent: 185,
+                  mainAxisSpacing: 12,
+                  crossAxisSpacing: 12,
+                  childAspectRatio: 0.72,
+                ),
+                delegate: SliverChildBuilderDelegate((context, index) {
+                  final album = filteredAlbums[index];
+                  return _AlbumCard(
+                    key: ValueKey('album_${album.key}'),
+                    album: album,
+                    onTap: () => _openAlbum(album),
+                  );
+                }, childCount: filteredAlbums.length),
+              ),
+            )
+        else if (filteredTracks.isEmpty)
           SliverToBoxAdapter(
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
@@ -928,9 +1185,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
             ),
             sliver: SliverList(
               delegate: SliverChildBuilderDelegate((context, index) {
-                final track = _filteredTracks[index];
+                final track = filteredTracks[index];
                 final isSelected = _selectedTrackIds.contains(track.id);
-                return _TrackTile(
+                return LibraryTrackTile(
                   key: ValueKey(track.id ?? track.filePath),
                   track: track,
                   isSelectionMode: _isSelectionMode,
@@ -950,7 +1207,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                   onCopyMetadata: () => _copyMetadataFromTrack(track),
                   onRemoveFromLibrary: () => _removeTrackFromLibrary(track),
                 );
-              }, childCount: _filteredTracks.length),
+              }, childCount: filteredTracks.length),
             ),
           ),
       ],
@@ -1095,6 +1352,90 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     );
   }
 
+  Widget _buildAlbumSortControls() {
+    return Row(
+      children: [
+        Expanded(
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: AlbumSortField.values.map((field) {
+                final selected = _albumSortField == field;
+                final label = switch (field) {
+                  AlbumSortField.dateAdded => 'Date Added',
+                  AlbumSortField.artist => 'Artist',
+                };
+                return Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ChoiceChip(
+                    selected: selected,
+                    label: Text(
+                      label,
+                      style: TextStyle(
+                        color: selected
+                            ? context.colors.bgDarkest
+                            : context.colors.textSecondary,
+                        fontSize: 12,
+                        fontWeight: selected
+                            ? FontWeight.w600
+                            : FontWeight.w400,
+                      ),
+                    ),
+                    selectedColor: Theme.of(context).colorScheme.primary,
+                    backgroundColor: context.colors.bgDark,
+                    side: BorderSide(
+                      color: selected
+                          ? Theme.of(context).colorScheme.primary
+                          : context.colors.surfaceBorder.withValues(alpha: 0.3),
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    showCheckmark: false,
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (_) {
+                      setState(() {
+                        if (_albumSortField == field) {
+                          _albumSortAscending = !_albumSortAscending;
+                        } else {
+                          _albumSortField = field;
+                          _albumSortAscending = field == AlbumSortField.artist;
+                        }
+                      });
+                    },
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+        ),
+        const SizedBox(width: 4),
+        GestureDetector(
+          onTap: () {
+            setState(() => _albumSortAscending = !_albumSortAscending);
+          },
+          child: Container(
+            padding: const EdgeInsets.all(6),
+            decoration: BoxDecoration(
+              color: context.colors.bgDark,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color: context.colors.surfaceBorder.withValues(alpha: 0.3),
+              ),
+            ),
+            child: Icon(
+              _albumSortAscending
+                  ? Icons.arrow_upward_rounded
+                  : Icons.arrow_downward_rounded,
+              color: context.colors.textSecondary,
+              size: 18,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _buildEmptyPlaylists() {
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
@@ -1181,6 +1522,55 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       ),
     );
     _loadData(); // Refresh on return
+  }
+
+  void _openAlbum(AlbumGroup album) {
+    setState(() {
+      _openedAlbumKey = album.key;
+      _cachedOpenedAlbum = album;
+    });
+    _albumTransitionController.forward();
+  }
+
+  void _closeAlbum() {
+    if (_openedAlbumKey == null) return;
+    setState(() => _openedAlbumKey = null);
+    _albumTransitionController.reverse().then((_) {
+      if (mounted && _openedAlbumKey == null) {
+        setState(() => _cachedOpenedAlbum = null);
+      }
+    });
+  }
+
+  void _playAlbum(AlbumGroup album, {int initialIndex = 0}) {
+    if (album.tracks.isEmpty) return;
+    final notifier = ref.read(playerProvider.notifier);
+    notifier.loadQueue(album.tracks, initialIndex: initialIndex);
+    // Switch to Player tab while keeping the opened album preserved for "Back"
+    ref.read(navigationProvider.notifier).state = 1;
+  }
+
+  Future<void> _addAlbumToQueue(AlbumGroup album) async {
+    if (album.tracks.isEmpty) return;
+    final notifier = ref.read(playerProvider.notifier);
+    try {
+      await notifier.addToQueue(album.tracks, autoPlay: false);
+    } catch (_) {
+      // Queue state is already updated even if preloading the audio file fails
+    }
+    if (!mounted) return;
+    final count = album.tracks.length;
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          'Added $count track${count != 1 ? "s" : ""} from "${album.name}" to queue',
+        ),
+        backgroundColor: context.colors.success,
+        duration: const Duration(seconds: 2),
+      ),
+    );
   }
 
   void _openTrackInPlayer(Track track) {
@@ -2243,344 +2633,198 @@ class _PlaylistCard extends StatelessWidget {
   }
 }
 
-// ── Track Tile ──
+// ── Group Mode Toggle ──
 
-class _TrackTile extends StatefulWidget {
-  final Track track;
-  final VoidCallback? onTap;
-  final VoidCallback? onLongPress;
-  final VoidCallback? onAddToQueue;
-  final VoidCallback? onAddToPlaylist;
-  final VoidCallback? onEditTrack;
-  final VoidCallback? onCopyMetadata;
-  final VoidCallback? onRemoveFromLibrary;
-  final VoidCallback? onToggleFavorite;
-  final bool isSelectionMode;
-  final bool isSelected;
-  final bool isFavorite;
+class _GroupModeToggle extends StatelessWidget {
+  final LibraryGroupMode mode;
+  final ValueChanged<LibraryGroupMode> onChanged;
 
-  const _TrackTile({
-    super.key,
-    required this.track,
-    this.onTap,
-    this.onLongPress,
-    this.onAddToQueue,
-    this.onAddToPlaylist,
-    this.onEditTrack,
-    this.onCopyMetadata,
-    this.onRemoveFromLibrary,
-    this.onToggleFavorite,
-    this.isSelectionMode = false,
-    this.isSelected = false,
-    this.isFavorite = false,
-  });
+  const _GroupModeToggle({required this.mode, required this.onChanged});
 
   @override
-  State<_TrackTile> createState() => _TrackTileState();
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(
+        color: context.colors.bgDark,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: context.colors.surfaceBorder.withValues(alpha: 0.35),
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _buildOption(
+            context,
+            icon: Icons.format_list_bulleted_rounded,
+            label: 'Tracks',
+            tooltip: 'Show all tracks',
+            selected: mode == LibraryGroupMode.tracks,
+            onTap: () => onChanged(LibraryGroupMode.tracks),
+          ),
+          _buildOption(
+            context,
+            icon: Icons.album_rounded,
+            label: 'Albums',
+            tooltip: 'Group by album',
+            selected: mode == LibraryGroupMode.albums,
+            onTap: () => onChanged(LibraryGroupMode.albums),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildOption(
+    BuildContext context, {
+    required IconData icon,
+    required String label,
+    required String tooltip,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    final primary = Theme.of(context).colorScheme.primary;
+    final fg = selected ? context.colors.bgDarkest : context.colors.textMuted;
+
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOut,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          decoration: BoxDecoration(
+            color: selected ? primary : Colors.transparent,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 14, color: fg),
+              const SizedBox(width: 4),
+              Text(
+                label,
+                style: TextStyle(
+                  color: fg,
+                  fontSize: 12,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
-class _TrackTileState extends State<_TrackTile> {
-  bool _swipeReached = false;
+// ── Album Card ──
+
+class _AlbumCard extends StatelessWidget {
+  final AlbumGroup album;
+  final VoidCallback? onTap;
+
+  const _AlbumCard({super.key, required this.album, this.onTap});
 
   @override
   Widget build(BuildContext context) {
     final primary = Theme.of(context).colorScheme.primary;
-    final tileWidth = (MediaQuery.sizeOf(context).width - 32).clamp(
-      200.0,
-      double.infinity,
-    );
-    final swipeThreshold = (100.0 / tileWidth).clamp(0.12, 0.30);
-    final tileColor = Color.alphaBlend(
-      widget.isSelected
-          ? primary.withValues(alpha: 0.12)
-          : context.colors.bgCard.withValues(alpha: 0.4),
-      context.colors.bgDarkest,
-    );
+    final hasArt =
+        album.albumArtPath != null && File(album.albumArtPath!).existsSync();
+    final durationLabel = AlbumGroup.formatTotalDuration(album.totalDuration);
 
-    final canSwipe = !widget.isSelectionMode && widget.onAddToQueue != null;
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(12),
-        child: Dismissible(
-          key: ValueKey(
-            'library_track_${widget.track.id ?? widget.track.filePath}',
-          ),
-          direction: canSwipe
-              ? DismissDirection.startToEnd
-              : DismissDirection.none,
-          dismissThresholds: {DismissDirection.startToEnd: swipeThreshold},
-          movementDuration: const Duration(milliseconds: 220),
-          onUpdate: (details) {
-            if (details.reached != _swipeReached) {
-              setState(() => _swipeReached = details.reached);
-              if (details.reached && !details.previousReached) {
-                HapticFeedback.selectionClick();
-              }
-            }
-          },
-          confirmDismiss: (direction) async {
-            if (direction == DismissDirection.startToEnd) {
-              widget.onAddToQueue?.call();
-            }
-            if (_swipeReached) {
-              setState(() => _swipeReached = false);
-            }
-            return false;
-          },
-          background: AnimatedContainer(
-            duration: const Duration(milliseconds: 150),
-            alignment: Alignment.centerLeft,
-            padding: const EdgeInsets.symmetric(horizontal: 20),
-            color: _swipeReached
-                ? primary.withValues(alpha: 0.28)
-                : primary.withValues(alpha: 0.14),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                AnimatedScale(
-                  scale: _swipeReached ? 1.15 : 1.0,
-                  duration: const Duration(milliseconds: 150),
-                  child: Icon(
-                    Icons.queue_music_rounded,
-                    color: primary,
-                    size: 22,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  'Add to Queue',
-                  style: TextStyle(
-                    color: primary,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 200),
-            decoration: BoxDecoration(
-              color: tileColor,
-              borderRadius: BorderRadius.circular(12),
-              border: widget.isSelected
-                  ? Border.all(
-                      color: primary.withValues(alpha: 0.3),
-                      width: 1.5,
-                    )
-                  : null,
-            ),
-            child: Material(
-              color: Colors.transparent,
-              child: InkWell(
-                onTap: widget.onTap,
-                onLongPress: widget.onLongPress,
-                borderRadius: BorderRadius.circular(12),
+    return Container(
+      decoration: BoxDecoration(
+        color: context.colors.bgCard.withValues(alpha: 0.55),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: context.colors.surfaceBorder.withValues(alpha: 0.25),
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 10,
-                  ),
-                  child: Row(
-                    children: [
-                      // Selection checkbox or album art
-                      if (widget.isSelectionMode)
-                        Padding(
-                          padding: const EdgeInsets.only(right: 10),
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 200),
-                            width: 24,
-                            height: 24,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: widget.isSelected
-                                  ? primary
-                                  : Colors.transparent,
-                              border: Border.all(
-                                color: widget.isSelected
-                                    ? primary
-                                    : context.colors.textMuted.withValues(
-                                        alpha: 0.4,
-                                      ),
-                                width: 2,
-                              ),
-                            ),
-                            child: widget.isSelected
-                                ? const Icon(
-                                    Icons.check_rounded,
-                                    size: 16,
-                                    color: Colors.white,
-                                  )
-                                : null,
-                          ),
-                        ),
-                      Container(
-                        width: 42,
-                        height: 42,
-                        decoration: BoxDecoration(
-                          color: primary.withValues(alpha: 0.1),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        clipBehavior: Clip.antiAlias,
-                        child:
-                            widget.track.albumArtPath != null &&
-                                File(widget.track.albumArtPath!).existsSync()
-                            ? Image.file(
-                                File(widget.track.albumArtPath!),
-                                width: 42,
-                                height: 42,
-                                fit: BoxFit.cover,
-                                cacheWidth: 84,
-                                cacheHeight: 84,
-                                filterQuality: FilterQuality.low,
-                                errorBuilder: (_, _, _) => Icon(
-                                  Icons.music_note_rounded,
-                                  color: primary,
-                                  size: 20,
-                                ),
-                              )
-                            : Icon(
-                                Icons.music_note_rounded,
-                                color: primary,
-                                size: 20,
-                              ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              widget.track.title,
-                              style: TextStyle(
-                                color: context.colors.textPrimary,
-                                fontSize: 14,
-                                fontWeight: FontWeight.w500,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            Text(
-                              widget.track.artist,
-                              style: TextStyle(
-                                color: context.colors.textMuted,
-                                fontSize: 12,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ],
-                        ),
-                      ),
-                      if (!widget.isSelectionMode)
-                        IconButton(
-                          onPressed: widget.onToggleFavorite,
-                          tooltip: widget.isFavorite
-                              ? 'Remove from favorites'
-                              : 'Add to favorites',
-                          visualDensity: VisualDensity.compact,
-                          icon: AnimatedSwitcher(
-                            duration: const Duration(milliseconds: 200),
-                            transitionBuilder: (child, anim) =>
-                                ScaleTransition(scale: anim, child: child),
-                            child: Icon(
-                              widget.isFavorite
-                                  ? Icons.star_rounded
-                                  : Icons.star_border_rounded,
-                              key: ValueKey(widget.isFavorite),
-                              color: widget.isFavorite
-                                  ? context.colors.favorite
-                                  : context.colors.textMuted,
-                              size: 22,
-                            ),
-                          ),
-                        )
-                      else if (widget.isFavorite)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
-                          child: Icon(
-                            Icons.star_rounded,
-                            color: context.colors.favorite,
-                            size: 18,
-                          ),
-                        ),
-                      if (!widget.isSelectionMode)
-                        PopupMenuButton<String>(
-                          icon: Icon(
-                            Icons.more_vert_rounded,
-                            color: context.colors.textMuted,
-                            size: 20,
-                          ),
-                          color: context.colors.bgCard,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          onSelected: (value) {
-                            if (value == 'add_queue') {
-                              widget.onAddToQueue?.call();
-                            }
-                            if (value == 'add') widget.onAddToPlaylist?.call();
-                            if (value == 'edit') widget.onEditTrack?.call();
-                            if (value == 'copy_meta') {
-                              widget.onCopyMetadata?.call();
-                            }
-                            if (value == 'remove') {
-                              widget.onRemoveFromLibrary?.call();
-                            }
-                          },
-                          itemBuilder: (context) => [
-                            PopupMenuItem(
-                              value: 'add_queue',
-                              child: Text(
-                                'Add to queue',
-                                style: TextStyle(
-                                  color: context.colors.textPrimary,
+                  padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(10),
+                    child: Container(
+                      color: primary.withValues(alpha: 0.1),
+                      child: hasArt
+                          ? Image.file(
+                              File(album.albumArtPath!),
+                              fit: BoxFit.cover,
+                              cacheWidth: 320,
+                              cacheHeight: 320,
+                              filterQuality: FilterQuality.low,
+                              errorBuilder: (_, _, _) => Center(
+                                child: Icon(
+                                  Icons.album_rounded,
+                                  color: primary.withValues(alpha: 0.65),
+                                  size: 44,
                                 ),
                               ),
-                            ),
-                            PopupMenuItem(
-                              value: 'add',
-                              child: Text(
-                                'Add to playlist',
-                                style: TextStyle(
-                                  color: context.colors.textPrimary,
-                                ),
+                            )
+                          : Center(
+                              child: Icon(
+                                Icons.album_rounded,
+                                color: primary.withValues(alpha: 0.65),
+                                size: 44,
                               ),
                             ),
-                            PopupMenuItem(
-                              value: 'edit',
-                              child: Text(
-                                'Edit metadata',
-                                style: TextStyle(
-                                  color: context.colors.textPrimary,
-                                ),
-                              ),
-                            ),
-                            PopupMenuItem(
-                              value: 'copy_meta',
-                              child: Text(
-                                'Copy metadata from...',
-                                style: TextStyle(
-                                  color: context.colors.textPrimary,
-                                ),
-                              ),
-                            ),
-                            PopupMenuItem(
-                              value: 'remove',
-                              child: Text(
-                                'Remove from library',
-                                style: TextStyle(color: context.colors.error),
-                              ),
-                            ),
-                          ],
-                        ),
-                    ],
+                    ),
                   ),
                 ),
               ),
-            ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      album.name,
+                      style: TextStyle(
+                        color: context.colors.textPrimary,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      album.artist,
+                      style: TextStyle(
+                        color: context.colors.textSecondary,
+                        fontSize: 11.5,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      '${album.trackCount} track${album.trackCount != 1 ? "s" : ""}${durationLabel.isNotEmpty ? " \u00b7 $durationLabel" : ""}',
+                      style: TextStyle(
+                        color: context.colors.textMuted,
+                        fontSize: 11,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
         ),
       ),

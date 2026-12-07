@@ -1,0 +1,408 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+import 'package:opentune/data/datasources/local_database.dart';
+import 'package:opentune/domain/entities/album_group.dart';
+import 'package:opentune/domain/entities/track.dart';
+import 'package:opentune/presentation/providers/favorites_provider.dart';
+import 'package:opentune/presentation/providers/navigation_provider.dart';
+import 'package:opentune/presentation/providers/player_provider.dart';
+import 'package:opentune/presentation/screens/library/album_detail_screen.dart';
+import 'package:opentune/presentation/screens/library/library_screen.dart';
+
+class _FakePlayerNotifier extends StateNotifier<PlayerState>
+    implements PlayerNotifier {
+  final List<(List<Track>, bool)> addToQueueCalls = [];
+  final List<(List<Track>, int)> loadQueueCalls = [];
+
+  _FakePlayerNotifier([super.initial = const PlayerState()]);
+
+  @override
+  Future<void> loadQueue(
+    List<Track> queue, {
+    int initialIndex = 0,
+    int? playlistId,
+    bool isFavoritesQueue = false,
+    bool autoPlay = true,
+  }) async {
+    loadQueueCalls.add((List<Track>.from(queue), initialIndex));
+    state = state.copyWith(
+      queue: List<Track>.from(queue),
+      queueIndex: initialIndex,
+      originalQueue: List<Track>.from(queue),
+      currentTrack: queue.isNotEmpty ? queue[initialIndex] : null,
+    );
+  }
+
+  @override
+  Future<void> addToQueue(List<Track> tracks, {bool autoPlay = true}) async {
+    addToQueueCalls.add((List<Track>.from(tracks), autoPlay));
+    state = state.copyWith(
+      queue: [...state.queue, ...tracks],
+      originalQueue: [...state.originalQueue, ...tracks],
+    );
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakeFavoritesNotifier extends FavoritesNotifier {
+  _FakeFavoritesNotifier() : super();
+
+  @override
+  Future<void> refresh() async {
+    state = {};
+  }
+}
+
+/// Minimal host mirroring HomeScreen's IndexedStack + persistent NavigationBar.
+class _TabHost extends ConsumerWidget {
+  const _TabHost();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final currentIndex = ref.watch(navigationProvider);
+    return Scaffold(
+      body: IndexedStack(
+        index: currentIndex,
+        children: [
+          const LibraryScreen(),
+          Scaffold(
+            body: Center(
+              child: TextButton(
+                onPressed: () =>
+                    ref.read(navigationProvider.notifier).state = 0,
+                child: const Text('Back to Library'),
+              ),
+            ),
+          ),
+        ],
+      ),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: currentIndex,
+        onDestinationSelected: (i) =>
+            ref.read(navigationProvider.notifier).state = i,
+        destinations: const [
+          NavigationDestination(
+            icon: Icon(Icons.library_music_outlined),
+            label: 'Library',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.play_circle_outline_rounded),
+            label: 'Player',
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+void main() {
+  group('AlbumGroup.groupTracks', () {
+    final baseTime = DateTime(2026, 1, 1);
+
+    Track makeTrack({
+      required int id,
+      required String title,
+      required String artist,
+      String album = '',
+      Duration duration = const Duration(minutes: 3),
+      DateTime? createdAt,
+    }) {
+      final ts = createdAt ?? baseTime;
+      return Track(
+        id: id,
+        title: title,
+        artist: artist,
+        album: album,
+        filePath: '/tmp/track_$id.mp3',
+        duration: duration,
+        createdAt: ts,
+        updatedAt: ts,
+      );
+    }
+
+    test('groups tracks case-insensitively and places Unknown Album last', () {
+      final tracks = [
+        makeTrack(id: 1, title: 'Loose Track', artist: 'Solo', album: ''),
+        makeTrack(
+          id: 2,
+          title: 'Bohemian Rhapsody',
+          artist: 'Queen',
+          album: 'A Night at the Opera',
+        ),
+        makeTrack(
+          id: 3,
+          title: 'Love of My Life',
+          artist: 'Queen',
+          album: ' a night at the opera ',
+        ),
+        makeTrack(
+          id: 4,
+          title: 'Come Together',
+          artist: 'The Beatles',
+          album: 'Abbey Road',
+        ),
+      ];
+
+      final groups = AlbumGroup.groupTracks(tracks);
+      expect(groups, hasLength(3));
+      expect(groups[0].name, 'A Night at the Opera');
+      expect(groups[0].trackCount, 2);
+      expect(groups[0].artist, 'Queen');
+      expect(groups[1].name, 'Abbey Road');
+      expect(groups[1].trackCount, 1);
+      expect(groups[2].name, AlbumGroup.unknownAlbumName);
+      expect(groups[2].isUnknownAlbum, isTrue);
+    });
+
+    test('uses Various Artists when multiple artists share an album', () {
+      final tracks = [
+        makeTrack(
+          id: 1,
+          title: 'Hooked on a Feeling',
+          artist: 'Blue Swede',
+          album: 'Awesome Mix Vol. 1',
+        ),
+        makeTrack(
+          id: 2,
+          title: 'Come and Get Your Love',
+          artist: 'Redbone',
+          album: 'Awesome Mix Vol. 1',
+        ),
+      ];
+
+      final groups = AlbumGroup.groupTracks(tracks);
+      expect(groups.single.artist, 'Various Artists');
+      expect(groups.single.totalDuration, const Duration(minutes: 6));
+    });
+
+    test('sorts by dateAdded descending using latest track timestamp', () {
+      final tracks = [
+        makeTrack(
+          id: 1,
+          title: 'Older Track',
+          artist: 'Artist A',
+          album: 'Older Album',
+          createdAt: DateTime(2026, 1, 1),
+        ),
+        makeTrack(
+          id: 2,
+          title: 'Newer Track',
+          artist: 'Artist B',
+          album: 'Newer Album',
+          createdAt: DateTime(2026, 5, 1),
+        ),
+      ];
+
+      final groups = AlbumGroup.groupTracks(
+        tracks,
+        sortField: AlbumSortField.dateAdded,
+        ascending: false,
+      );
+      expect(groups.first.name, 'Newer Album');
+      expect(groups.last.name, 'Older Album');
+    });
+
+    test('formats total duration cleanly', () {
+      expect(AlbumGroup.formatTotalDuration(Duration.zero), '');
+      expect(
+        AlbumGroup.formatTotalDuration(const Duration(seconds: 45)),
+        '45s',
+      );
+      expect(
+        AlbumGroup.formatTotalDuration(const Duration(minutes: 42)),
+        '42m',
+      );
+      expect(
+        AlbumGroup.formatTotalDuration(const Duration(hours: 1, minutes: 15)),
+        '1h 15m',
+      );
+    });
+  });
+
+  group('LibraryScreen album grouping UI', () {
+    late Directory tempDbDir;
+
+    setUpAll(() async {
+      sqfliteFfiInit();
+      databaseFactory = databaseFactoryFfi;
+      tempDbDir = await Directory.systemTemp.createTemp(
+        'opentune_album_group_test_',
+      );
+      await databaseFactory.setDatabasesPath(tempDbDir.path);
+
+      final now = DateTime(2026, 1, 1);
+      final files = [
+        ('bohemian.mp3', 'Bohemian Rhapsody', 'Queen', 'A Night at the Opera'),
+        ('love.mp3', 'Love of My Life', 'Queen', 'A Night at the Opera'),
+        ('abbey.mp3', 'Come Together', 'The Beatles', 'Abbey Road'),
+      ];
+      for (final (filename, title, artist, album) in files) {
+        final f = File('${tempDbDir.path}/$filename')..writeAsBytesSync([0]);
+        await LocalDatabase.insertTrack(
+          Track(
+            title: title,
+            artist: artist,
+            album: album,
+            filePath: f.path,
+            duration: const Duration(minutes: 4),
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+      }
+    });
+
+    setUp(() {
+      SharedPreferences.setMockInitialValues({});
+    });
+
+    tearDownAll(() async {
+      if (await tempDbDir.exists()) {
+        await tempDbDir.delete(recursive: true);
+      }
+    });
+
+    Future<void> pumpHost(
+      WidgetTester tester,
+      _FakePlayerNotifier fakePlayer,
+    ) async {
+      tester.view.physicalSize = const Size(900, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            playerProvider.overrideWith((ref) => fakePlayer),
+            favoritesProvider.overrideWith((ref) => _FakeFavoritesNotifier()),
+          ],
+          child: MaterialApp(
+            theme: ThemeData.dark(useMaterial3: true),
+            home: const _TabHost(),
+          ),
+        ),
+      );
+
+      for (var i = 0; i < 20; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
+        await tester.pump();
+        if (find.text('Bohemian Rhapsody').evaluate().isNotEmpty) {
+          break;
+        }
+      }
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets(
+      'shows only Date Added and Artist sort chips in Albums mode, keeps bottom nav visible, and preserves opened album when returning from Player',
+      (tester) async {
+        final fakePlayer = _FakePlayerNotifier();
+        await pumpHost(tester, fakePlayer);
+
+        // Initially in Tracks mode: all 4 track sort chips are shown
+        expect(find.text('ALL TRACKS'), findsOneWidget);
+        expect(find.widgetWithText(ChoiceChip, 'Date Added'), findsOneWidget);
+        expect(find.widgetWithText(ChoiceChip, 'Title'), findsOneWidget);
+        expect(find.widgetWithText(ChoiceChip, 'Artist'), findsOneWidget);
+        expect(find.widgetWithText(ChoiceChip, 'Album'), findsOneWidget);
+
+        // Switch to Albums mode
+        await tester.tap(find.text('Albums'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('ALBUMS'), findsOneWidget);
+        // Only Date Added and Artist sort chips exist in Albums mode
+        expect(find.widgetWithText(ChoiceChip, 'Date Added'), findsOneWidget);
+        expect(find.widgetWithText(ChoiceChip, 'Artist'), findsOneWidget);
+        expect(find.widgetWithText(ChoiceChip, 'Title'), findsNothing);
+        expect(find.widgetWithText(ChoiceChip, 'Album'), findsNothing);
+
+        expect(find.text('A Night at the Opera'), findsOneWidget);
+        expect(find.text('Abbey Road'), findsOneWidget);
+        expect(find.text('2 tracks · 8m'), findsOneWidget);
+
+        // Open "A Night at the Opera" album in-tab
+        await tester.ensureVisible(find.text('A Night at the Opera'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('A Night at the Opera'));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(AlbumDetailView), findsOneWidget);
+        // Bottom NavigationBar stays visible (not covered by a full-screen route)
+        expect(find.byType(NavigationBar), findsOneWidget);
+        expect(find.text('Bohemian Rhapsody'), findsOneWidget);
+        expect(find.text('Love of My Life'), findsOneWidget);
+        expect(find.text('Come Together'), findsNothing);
+
+        // Swipe right on a track inside AlbumDetailView adds it to queue
+        await tester.drag(find.text('Bohemian Rhapsody'), const Offset(300, 0));
+        await tester.pumpAndSettle();
+
+        expect(fakePlayer.addToQueueCalls, hasLength(1));
+        expect(
+          fakePlayer.addToQueueCalls.first.$1.single.title,
+          'Bohemian Rhapsody',
+        );
+        expect(fakePlayer.addToQueueCalls.first.$2, isFalse);
+
+        // Tap "Add to Queue" button in album header
+        await tester.tap(find.text('Add to Queue').first);
+        await tester.pumpAndSettle();
+
+        expect(fakePlayer.addToQueueCalls, hasLength(2));
+        expect(fakePlayer.addToQueueCalls.last.$1, hasLength(2));
+
+        // Tap a track -> switches to Player tab
+        await tester.tap(find.text('Love of My Life'));
+        await tester.pumpAndSettle();
+
+        expect(fakePlayer.loadQueueCalls, hasLength(1));
+        expect(fakePlayer.loadQueueCalls.first.$1, hasLength(2));
+        expect(fakePlayer.loadQueueCalls.first.$2, 1);
+        expect(find.text('Back to Library'), findsOneWidget);
+
+        // Press Back in Player -> returns to the EXACT same opened album!
+        await tester.tap(find.text('Back to Library'));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(AlbumDetailView), findsOneWidget);
+        expect(find.text('Bohemian Rhapsody'), findsOneWidget);
+        expect(find.text('Love of My Life'), findsOneWidget);
+
+        // Tap "Albums" back button inside AlbumDetailView -> slides back to albums list
+        await tester.tap(find.text('Albums'));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(AlbumDetailView), findsNothing);
+        expect(find.text('A Night at the Opera'), findsOneWidget);
+        expect(find.text('Abbey Road'), findsOneWidget);
+      },
+    );
+
+    testWidgets('switching back from Albums to Tracks restores flat list', (
+      tester,
+    ) async {
+      final fakePlayer = _FakePlayerNotifier();
+      await pumpHost(tester, fakePlayer);
+
+      await tester.tap(find.text('Albums'));
+      await tester.pumpAndSettle();
+      expect(find.text('A Night at the Opera'), findsOneWidget);
+
+      await tester.tap(find.text('Tracks'));
+      await tester.pumpAndSettle();
+      expect(find.text('ALL TRACKS'), findsOneWidget);
+      expect(find.text('Bohemian Rhapsody'), findsOneWidget);
+    });
+  });
+}
