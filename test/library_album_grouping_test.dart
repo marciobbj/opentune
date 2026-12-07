@@ -162,7 +162,7 @@ void main() {
       expect(groups[2].isUnknownAlbum, isTrue);
     });
 
-    test('uses Various Artists when multiple artists share an album', () {
+    test('uses Various Artists only for true compilations without a main artist', () {
       final tracks = [
         makeTrack(
           id: 1,
@@ -176,11 +176,133 @@ void main() {
           artist: 'Redbone',
           album: 'Awesome Mix Vol. 1',
         ),
+        makeTrack(
+          id: 3,
+          title: 'Moonage Daydream',
+          artist: 'David Bowie',
+          album: 'Awesome Mix Vol. 1',
+        ),
       ];
 
       final groups = AlbumGroup.groupTracks(tracks);
       expect(groups.single.artist, 'Various Artists');
-      expect(groups.single.totalDuration, const Duration(minutes: 6));
+      expect(groups.single.totalDuration, const Duration(minutes: 9));
+    });
+
+    test('resolves primary artist across featuring and collaboration tags', () {
+      final tracks = [
+        makeTrack(
+          id: 1,
+          title: 'HUMBLE.',
+          artist: 'Kendrick Lamar',
+          album: 'DAMN.',
+        ),
+        makeTrack(
+          id: 2,
+          title: 'LOYALTY.',
+          artist: 'Kendrick Lamar feat. Rihanna',
+          album: 'DAMN.',
+        ),
+        makeTrack(
+          id: 3,
+          title: 'XXX.',
+          artist: 'Kendrick Lamar, U2',
+          album: 'DAMN.',
+        ),
+        makeTrack(
+          id: 4,
+          title: 'One Kiss',
+          artist: 'Calvin Harris, Dua Lipa',
+          album: 'Funk Wav Bounces',
+        ),
+        makeTrack(
+          id: 5,
+          title: 'Promises',
+          artist: 'Calvin Harris & Sam Smith',
+          album: 'Funk Wav Bounces',
+        ),
+        makeTrack(
+          id: 6,
+          title: 'Bridge over Troubled Water',
+          artist: 'Simon & Garfunkel',
+          album: 'Bridge over Troubled Water',
+        ),
+        makeTrack(
+          id: 7,
+          title: 'The Boxer',
+          artist: 'Simon & Garfunkel',
+          album: 'Bridge over Troubled Water',
+        ),
+      ];
+
+      final groups = AlbumGroup.groupTracks(
+        tracks,
+        sortField: AlbumSortField.title,
+        ascending: true,
+      );
+      expect(groups, hasLength(3));
+      expect(groups[0].name, 'Bridge over Troubled Water');
+      expect(groups[0].artist, 'Simon & Garfunkel');
+      expect(groups[1].name, 'DAMN.');
+      expect(groups[1].artist, 'Kendrick Lamar');
+      expect(groups[2].name, 'Funk Wav Bounces');
+      expect(groups[2].artist, 'Calvin Harris');
+    });
+
+    test('resolves dominant main artist when most tracks belong to one artist', () {
+      final tracks = [
+        makeTrack(
+          id: 1,
+          title: 'Give Life Back to Music',
+          artist: 'Daft Punk',
+          album: 'Random Access Memories',
+        ),
+        makeTrack(
+          id: 2,
+          title: 'Instant Crush',
+          artist: 'Daft Punk',
+          album: 'Random Access Memories',
+        ),
+        makeTrack(
+          id: 3,
+          title: 'Giorgio by Moroder',
+          artist: 'Giorgio Moroder',
+          album: 'Random Access Memories',
+        ),
+      ];
+
+      final groups = AlbumGroup.groupTracks(tracks);
+      expect(groups.single.artist, 'Daft Punk');
+    });
+
+    test('sorts albums alphabetically by title keeping Unknown Album last', () {
+      final tracks = [
+        makeTrack(id: 1, title: 'Loose', artist: 'X', album: ''),
+        makeTrack(id: 2, title: 'Z Track', artist: 'A', album: 'Zebra'),
+        makeTrack(id: 3, title: 'A Track', artist: 'Z', album: 'Alpha'),
+      ];
+
+      final asc = AlbumGroup.groupTracks(
+        tracks,
+        sortField: AlbumSortField.title,
+        ascending: true,
+      );
+      expect(asc.map((g) => g.name).toList(), [
+        'Alpha',
+        'Zebra',
+        AlbumGroup.unknownAlbumName,
+      ]);
+
+      final desc = AlbumGroup.groupTracks(
+        tracks,
+        sortField: AlbumSortField.title,
+        ascending: false,
+      );
+      expect(desc.map((g) => g.name).toList(), [
+        'Zebra',
+        'Alpha',
+        AlbumGroup.unknownAlbumName,
+      ]);
     });
 
     test('sorts by dateAdded descending using latest track timestamp', () {
@@ -304,7 +426,7 @@ void main() {
     }
 
     testWidgets(
-      'shows only Date Added and Artist sort chips in Albums mode, keeps bottom nav visible, and preserves opened album when returning from Player',
+      'shows Date Added, Title, and Artist sort chips in Albums mode, keeps bottom nav visible, and preserves opened album when returning from Player',
       (tester) async {
         final fakePlayer = _FakePlayerNotifier();
         await pumpHost(tester, fakePlayer);
@@ -321,10 +443,10 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('ALBUMS'), findsOneWidget);
-        // Only Date Added and Artist sort chips exist in Albums mode
+        // Date Added, Title, and Artist sort chips exist in Albums mode
         expect(find.widgetWithText(ChoiceChip, 'Date Added'), findsOneWidget);
+        expect(find.widgetWithText(ChoiceChip, 'Title'), findsOneWidget);
         expect(find.widgetWithText(ChoiceChip, 'Artist'), findsOneWidget);
-        expect(find.widgetWithText(ChoiceChip, 'Title'), findsNothing);
         expect(find.widgetWithText(ChoiceChip, 'Album'), findsNothing);
 
         expect(find.text('A Night at the Opera'), findsOneWidget);

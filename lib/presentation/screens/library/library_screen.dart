@@ -1363,6 +1363,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
                 final selected = _albumSortField == field;
                 final label = switch (field) {
                   AlbumSortField.dateAdded => 'Date Added',
+                  AlbumSortField.title => 'Title',
                   AlbumSortField.artist => 'Artist',
                 };
                 return Padding(
@@ -1399,7 +1400,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
                           _albumSortAscending = !_albumSortAscending;
                         } else {
                           _albumSortField = field;
-                          _albumSortAscending = field == AlbumSortField.artist;
+                          _albumSortAscending =
+                              field == AlbumSortField.title ||
+                              field == AlbumSortField.artist;
                         }
                       });
                     },

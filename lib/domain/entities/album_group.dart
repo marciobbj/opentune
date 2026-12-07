@@ -4,7 +4,7 @@ import 'track.dart';
 
 enum LibraryGroupMode { tracks, albums }
 
-enum AlbumSortField { dateAdded, artist }
+enum AlbumSortField { dateAdded, title, artist }
 
 class AlbumGroup {
   static const String unknownAlbumName = 'Unknown Album';
@@ -90,14 +90,20 @@ class AlbumGroup {
     }
 
     groups.sort((a, b) {
-      // Keep "Unknown Album" at the bottom when sorting by artist.
-      if (sortField == AlbumSortField.artist &&
+      // Keep "Unknown Album" at the bottom when sorting alphabetically.
+      if ((sortField == AlbumSortField.title ||
+              sortField == AlbumSortField.artist) &&
           a.isUnknownAlbum != b.isUnknownAlbum) {
         return a.isUnknownAlbum ? 1 : -1;
       }
 
       int cmp;
       switch (sortField) {
+        case AlbumSortField.title:
+          cmp = a.name.toLowerCase().compareTo(b.name.toLowerCase());
+          if (cmp == 0) {
+            cmp = a.artist.toLowerCase().compareTo(b.artist.toLowerCase());
+          }
         case AlbumSortField.artist:
           cmp = a.artist.toLowerCase().compareTo(b.artist.toLowerCase());
           if (cmp == 0) {
@@ -116,20 +122,104 @@ class AlbumGroup {
     return groups;
   }
 
+  static final RegExp _featuringRegex = RegExp(
+    r'(?:\s+[\(\[]?\s*|\s*[\(\[]\s*)(?:feat\.?|ft\.?|featuring)(?:\s+|\.).*$',
+    caseSensitive: false,
+  );
+  static final RegExp _hardMultiArtistSeparator = RegExp(r'\s*(?:;| / )\s*');
+  static final RegExp _collabSeparator = RegExp(
+    r'\s*(?:,|&|\+|\bwith\b|\bx\b|×)\s*',
+    caseSensitive: false,
+  );
+
+  static String _stripFeaturingAndHardSeparators(String artist) {
+    var cleaned = artist.replaceFirst(_featuringRegex, '').trim();
+    if (cleaned.isEmpty) cleaned = artist.trim();
+    final parts = cleaned.split(_hardMultiArtistSeparator);
+    final first = parts.first.trim();
+    return first.isNotEmpty ? first : cleaned;
+  }
+
   static String _resolveArtistLabel(List<Track> tracks) {
-    final distinctLower = <String>{};
-    String? firstArtist;
+    final validArtists = <String>[];
 
     for (final track in tracks) {
       final trimmed = track.artist.trim();
-      if (trimmed.isEmpty) continue;
-      final lower = trimmed.toLowerCase();
-      firstArtist ??= trimmed;
-      distinctLower.add(lower);
+      if (trimmed.isEmpty || trimmed.toLowerCase() == 'unknown artist') {
+        continue;
+      }
+      validArtists.add(trimmed);
     }
 
-    if (distinctLower.isEmpty) return 'Unknown Artist';
-    if (distinctLower.length == 1) return firstArtist!;
+    if (validArtists.isEmpty) return 'Unknown Artist';
+
+    // Fast path: all valid tracks share the exact same artist string
+    // (preserves band names like "Simon & Garfunkel" or "Earth, Wind & Fire").
+    final exactLower = validArtists.map((a) => a.toLowerCase()).toSet();
+    if (exactLower.length == 1) return validArtists.first;
+
+    // Step 1: strip featuring suffixes ("feat.", "ft.", "featuring") and
+    // unambiguous multi-artist separators (";" or " / ").
+    final baseArtists = validArtists
+        .map(_stripFeaturingAndHardSeparators)
+        .toList();
+    final baseLowerSet = baseArtists.map((a) => a.toLowerCase()).toSet();
+    if (baseLowerSet.length == 1) return baseArtists.first;
+
+    // Step 2: detect shared primary artist across collaborations using
+    // ",", "&", "+", "with", "x" without breaking standalone band names.
+    final firstSegmentCounts = <String, int>{};
+    final firstSegmentDisplay = <String, String>{};
+    for (final artist in baseArtists) {
+      final firstSeg = artist.split(_collabSeparator).first.trim();
+      if (firstSeg.isEmpty) continue;
+      final key = firstSeg.toLowerCase();
+      firstSegmentCounts[key] = (firstSegmentCounts[key] ?? 0) + 1;
+      firstSegmentDisplay.putIfAbsent(key, () => firstSeg);
+    }
+
+    final counts = <String, int>{};
+    final displayNames = <String, String>{};
+    for (final artist in baseArtists) {
+      final artistLower = artist.toLowerCase();
+      final firstSeg = artist.split(_collabSeparator).first.trim();
+      final firstSegLower = firstSeg.toLowerCase();
+
+      String resolvedKey = artistLower;
+      String resolvedDisplay = artist;
+
+      if (firstSegLower.isNotEmpty && firstSegLower != artistLower) {
+        final appearsStandalone = baseLowerSet.contains(firstSegLower);
+        final sharedAcrossTracks = (firstSegmentCounts[firstSegLower] ?? 0) >= 2;
+        if (appearsStandalone || sharedAcrossTracks) {
+          resolvedKey = firstSegLower;
+          resolvedDisplay = firstSegmentDisplay[firstSegLower] ?? firstSeg;
+        }
+      }
+
+      counts[resolvedKey] = (counts[resolvedKey] ?? 0) + 1;
+      // Prefer an exact standalone spelling when available.
+      if (!displayNames.containsKey(resolvedKey) ||
+          resolvedKey == artistLower) {
+        displayNames[resolvedKey] = resolvedDisplay;
+      }
+    }
+
+    if (counts.length == 1) {
+      return displayNames[counts.keys.first]!;
+    }
+
+    // Pick the dominant primary artist if one clearly owns the album.
+    final ranked = counts.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    final top = ranked.first;
+    final secondCount = ranked.length > 1 ? ranked[1].value : 0;
+
+    if (top.value >= (validArtists.length / 2) ||
+        (top.value >= 2 && top.value > secondCount)) {
+      return displayNames[top.key]!;
+    }
+
     return 'Various Artists';
   }
 
