@@ -1324,19 +1324,52 @@ class _PlaylistTrackTile extends StatelessWidget {
               children: [
                 // Track number
                 SizedBox(
-                  width: 28,
+                  width: 24,
                   child: Text(
                     '$index',
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       color: color.withValues(alpha: 0.7),
-                      fontSize: 14,
+                      fontSize: 13,
                       fontWeight: FontWeight.w600,
                       fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
                 ),
                 const SizedBox(width: 10),
+                // Album artwork
+                Container(
+                  width: 42,
+                  height: 42,
+                  decoration: BoxDecoration(
+                    color: color.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child:
+                      track.albumArtPath != null &&
+                          File(track.albumArtPath!).existsSync()
+                      ? Image.file(
+                          File(track.albumArtPath!),
+                          width: 42,
+                          height: 42,
+                          fit: BoxFit.cover,
+                          cacheWidth: 84,
+                          cacheHeight: 84,
+                          filterQuality: FilterQuality.low,
+                          errorBuilder: (_, _, _) => Icon(
+                            Icons.music_note_rounded,
+                            color: color,
+                            size: 20,
+                          ),
+                        )
+                      : Icon(
+                          Icons.music_note_rounded,
+                          color: color,
+                          size: 20,
+                        ),
+                ),
+                const SizedBox(width: 12),
                 // Track info
                 Expanded(
                   child: Column(
