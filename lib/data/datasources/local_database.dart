@@ -37,6 +37,23 @@ class LocalDatabase {
     );
   }
 
+  static Future<void> close() async {
+    final init = _initFuture;
+    _initFuture = null;
+    Database? db = _database;
+    _database = null;
+    if (db == null && init != null) {
+      try {
+        db = await init;
+      } catch (_) {
+        db = null;
+      }
+    }
+    if (db != null && db.isOpen) {
+      await db.close();
+    }
+  }
+
   static Future<Database> _initDatabase() async {
     String? dbPath;
     if (!kIsWeb &&

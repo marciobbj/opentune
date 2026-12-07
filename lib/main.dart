@@ -8,6 +8,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:window_manager/window_manager.dart';
 import 'app.dart';
+import 'core/utils/desktop_shutdown_handler.dart';
 import 'core/utils/single_instance_service.dart';
 
 void main() async {
@@ -51,11 +52,14 @@ void main() async {
   JustAudioMediaKit.bufferSize = 1 * 1024 * 1024;
   JustAudioMediaKit.mpvLogLevel = MPVLogLevel.warn;
 
+  final container = ProviderContainer();
+
   // Initialize window manager for desktop (custom titlebar)
   if (!kIsWeb && (Platform.isLinux || Platform.isWindows || Platform.isMacOS)) {
     final isFirstInstance = await singleInstanceService.acquire();
     if (!isFirstInstance) {
       await singleInstanceService.requestExistingInstanceToShow();
+      container.dispose();
       return;
     }
 
@@ -71,6 +75,8 @@ void main() async {
       await windowManager.show();
       await windowManager.focus();
     });
+    await windowManager.setPreventClose(true);
+    windowManager.addListener(DesktopShutdownHandler(container: container));
   }
 
   singleInstanceService.setOnShowRequested(() async {
@@ -80,5 +86,5 @@ void main() async {
   });
   singleInstanceService.markWindowReady();
 
-  runApp(const ProviderScope(child: OpenTuneApp()));
+  runApp(UncontrolledProviderScope(container: container, child: const OpenTuneApp()));
 }
