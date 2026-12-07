@@ -1,10 +1,14 @@
 import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui';
 
 import 'track.dart';
 
-enum LibraryGroupMode { tracks, albums }
+enum LibraryGroupMode { tracks, albums, playlists }
 
 enum AlbumSortField { dateAdded, title, artist }
+
+enum PlaylistListSortField { recent, title, trackCount }
 
 class AlbumGroup {
   static const String unknownAlbumName = 'Unknown Album';
@@ -234,6 +238,192 @@ class AlbumGroup {
       }
     }
     return fallback;
+  }
+
+  static final Map<String, String> _artFingerprintCache = {};
+
+  static String? _defaultFileFingerprint(String path) {
+    final cached = _artFingerprintCache[path];
+    if (cached != null) return cached;
+    final file = File(path);
+    if (!file.existsSync()) return null;
+    try {
+      final bytes = file.readAsBytesSync();
+      var h1 = 0x811c9dc5;
+      var h2 = 0x01000193;
+      for (var i = 0; i < bytes.length; i++) {
+        h1 ^= bytes[i];
+        h1 = (h1 * 0x01000193) & 0xffffffff;
+        h2 ^= bytes[i];
+        h2 = ((h2 << 5) + h2 + (h1 & 0xff)) & 0xffffffff;
+      }
+      final fp =
+          '${bytes.length}_${h1.toRadixString(16)}_${h2.toRadixString(16)}';
+      _artFingerprintCache[path] = fp;
+      return fp;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Collects up to [maxCount] cover art paths from distinct albums represented
+  /// in [tracks], deduplicating both by album metadata and by actual image
+  /// content so identical covers never repeat in playlist collages.
+  static List<String> collectDistinctAlbumArtPaths(
+    Iterable<Track> tracks, {
+    int maxCount = 4,
+    bool Function(String path)? fileExists,
+    String? Function(String path)? contentFingerprint,
+  }) {
+    final checkExists = fileExists ?? (path) => File(path).existsSync();
+    final resolveFingerprint =
+        contentFingerprint ??
+        (fileExists == null ? _defaultFileFingerprint : null);
+    final artPaths = <String>[];
+    final seenAlbums = <String>{};
+    final seenPaths = <String>{};
+    final seenFingerprints = <String>{};
+
+    for (final track in tracks) {
+      if (artPaths.length >= maxCount) break;
+      final path = track.albumArtPath;
+      if (path == null || path.isEmpty) continue;
+      if (seenPaths.contains(path)) continue;
+      if (!checkExists(path)) continue;
+
+      final albumKey = normalizeAlbumKey(track.album);
+      final dedupKey = albumKey.isNotEmpty
+          ? 'album:$albumKey'
+          : 'artist:${track.artist.trim().toLowerCase()}';
+
+      if (seenAlbums.contains(dedupKey)) continue;
+
+      final fingerprint = resolveFingerprint?.call(path);
+      if (fingerprint != null && seenFingerprints.contains(fingerprint)) {
+        continue;
+      }
+
+      seenAlbums.add(dedupKey);
+      seenPaths.add(path);
+      if (fingerprint != null) {
+        seenFingerprints.add(fingerprint);
+      }
+      artPaths.add(path);
+    }
+
+    return artPaths;
+  }
+
+  static final Map<String, Uint8List> _visualSignatureCache = {};
+
+  static Future<Uint8List?> _computeVisualSignature(String path) async {
+    final cached = _visualSignatureCache[path];
+    if (cached != null) return cached;
+    final file = File(path);
+    if (!file.existsSync()) return null;
+    try {
+      final bytes = await file.readAsBytes();
+      final codec = await instantiateImageCodec(
+        bytes,
+        targetWidth: 8,
+        targetHeight: 8,
+      );
+      final frame = await codec.getNextFrame();
+      final byteData = await frame.image.toByteData(
+        format: ImageByteFormat.rawRgba,
+      );
+      frame.image.dispose();
+      codec.dispose();
+      if (byteData == null) return null;
+      final sig = byteData.buffer.asUint8List();
+      _visualSignatureCache[path] = sig;
+      return sig;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Compares two 8x8 RGBA visual signatures using Mean Absolute RGB Difference.
+  /// Visually identical covers re-encoded at different qualities/resolutions
+  /// typically differ by <= 10 per channel, whereas distinct covers differ by > 25.
+  static bool areArtSignaturesSimilar(
+    List<int> a,
+    List<int> b, {
+    double maxMeanChannelDiff = 14.0,
+  }) {
+    if (a.length != b.length || a.isEmpty) return false;
+    var totalDiff = 0;
+    var channels = 0;
+    for (var i = 0; i + 2 < a.length; i += 4) {
+      totalDiff += (a[i] - b[i]).abs();
+      totalDiff += (a[i + 1] - b[i + 1]).abs();
+      totalDiff += (a[i + 2] - b[i + 2]).abs();
+      channels += 3;
+    }
+    if (channels == 0) return false;
+    return (totalDiff / channels) <= maxMeanChannelDiff;
+  }
+
+  /// Asynchronously collects up to [maxCount] visually distinct cover art paths
+  /// for [tracks], catching duplicates even when two tracks embed the same
+  /// cover artwork at slightly different resolutions or compression settings.
+  static Future<List<String>> collectVisuallyDistinctAlbumArtPaths(
+    Iterable<Track> tracks, {
+    int maxCount = 4,
+    double maxMeanChannelDiff = 14.0,
+    Future<Uint8List?> Function(String path)? signatureLoader,
+  }) async {
+    final loadSignature = signatureLoader ?? _computeVisualSignature;
+    final artPaths = <String>[];
+    final seenAlbums = <String>{};
+    final seenPaths = <String>{};
+    final seenFingerprints = <String>{};
+    final pickedSignatures = <Uint8List>[];
+
+    for (final track in tracks) {
+      if (artPaths.length >= maxCount) break;
+      final path = track.albumArtPath;
+      if (path == null || path.isEmpty) continue;
+      if (seenPaths.contains(path)) continue;
+      if (signatureLoader == null && !File(path).existsSync()) continue;
+
+      final albumKey = normalizeAlbumKey(track.album);
+      final dedupKey = albumKey.isNotEmpty
+          ? 'album:$albumKey'
+          : 'artist:${track.artist.trim().toLowerCase()}';
+      if (seenAlbums.contains(dedupKey)) continue;
+
+      final fingerprint = signatureLoader == null
+          ? _defaultFileFingerprint(path)
+          : null;
+      if (fingerprint != null && seenFingerprints.contains(fingerprint)) {
+        continue;
+      }
+
+      final sig = await loadSignature(path);
+      if (sig != null &&
+          pickedSignatures.any(
+            (existing) => areArtSignaturesSimilar(
+              sig,
+              existing,
+              maxMeanChannelDiff: maxMeanChannelDiff,
+            ),
+          )) {
+        continue;
+      }
+
+      seenAlbums.add(dedupKey);
+      seenPaths.add(path);
+      if (fingerprint != null) {
+        seenFingerprints.add(fingerprint);
+      }
+      if (sig != null) {
+        pickedSignatures.add(sig);
+      }
+      artPaths.add(path);
+    }
+
+    return artPaths;
   }
 
   static String formatTotalDuration(Duration duration) {
