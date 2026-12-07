@@ -725,10 +725,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
                               onPlayAlbum: () => _playAlbum(activeAlbum),
                               onAddAlbumToQueue: () =>
                                   _addAlbumToQueue(activeAlbum),
-                              onPlayTrack: (index) => _playAlbum(
-                                activeAlbum,
-                                initialIndex: index,
-                              ),
+                              onTapTrack: _openTrackInPlayer,
                               onEnterSelectionMode: _enterSelectionMode,
                               onToggleTrackSelection: _toggleTrackSelection,
                               onExitSelectionMode: _exitSelectionMode,

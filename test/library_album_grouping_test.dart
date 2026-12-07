@@ -17,10 +17,17 @@ import 'package:opentune/presentation/screens/library/library_screen.dart';
 
 class _FakePlayerNotifier extends StateNotifier<PlayerState>
     implements PlayerNotifier {
+  final List<Track> loadTrackCalls = [];
   final List<(List<Track>, bool)> addToQueueCalls = [];
   final List<(List<Track>, int)> loadQueueCalls = [];
 
   _FakePlayerNotifier([super.initial = const PlayerState()]);
+
+  @override
+  Future<void> loadTrack(Track track, {bool startFromBeginning = false}) async {
+    loadTrackCalls.add(track);
+    state = state.copyWith(currentTrack: track);
+  }
 
   @override
   Future<void> loadQueue(
@@ -484,13 +491,14 @@ void main() {
         expect(fakePlayer.addToQueueCalls, hasLength(2));
         expect(fakePlayer.addToQueueCalls.last.$1, hasLength(2));
 
-        // Tap a track -> switches to Player tab
+        // Tap a track -> opens track in Player WITHOUT modifying the queue
         await tester.tap(find.text('Love of My Life'));
         await tester.pumpAndSettle();
 
-        expect(fakePlayer.loadQueueCalls, hasLength(1));
-        expect(fakePlayer.loadQueueCalls.first.$1, hasLength(2));
-        expect(fakePlayer.loadQueueCalls.first.$2, 1);
+        expect(fakePlayer.loadTrackCalls, hasLength(1));
+        expect(fakePlayer.loadTrackCalls.single.title, 'Love of My Life');
+        expect(fakePlayer.loadQueueCalls, isEmpty);
+        expect(fakePlayer.addToQueueCalls, hasLength(2));
         expect(find.text('Back to Library'), findsOneWidget);
 
         // Press Back in Player -> returns to the EXACT same opened album!
@@ -500,6 +508,17 @@ void main() {
         expect(find.byType(AlbumDetailView), findsOneWidget);
         expect(find.text('Bohemian Rhapsody'), findsOneWidget);
         expect(find.text('Love of My Life'), findsOneWidget);
+
+        // Explicit "Play" button loads the full album queue
+        await tester.tap(find.text('Play'));
+        await tester.pumpAndSettle();
+
+        expect(fakePlayer.loadQueueCalls, hasLength(1));
+        expect(fakePlayer.loadQueueCalls.first.$1, hasLength(2));
+        expect(fakePlayer.loadQueueCalls.first.$2, 0);
+
+        await tester.tap(find.text('Back to Library'));
+        await tester.pumpAndSettle();
 
         // Tap "Albums" back button inside AlbumDetailView -> slides back to albums list
         await tester.tap(find.text('Albums'));

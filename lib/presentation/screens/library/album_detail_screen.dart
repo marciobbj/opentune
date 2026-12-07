@@ -15,7 +15,7 @@ class AlbumDetailView extends StatelessWidget {
   final VoidCallback onBack;
   final VoidCallback onPlayAlbum;
   final VoidCallback onAddAlbumToQueue;
-  final void Function(int index) onPlayTrack;
+  final void Function(Track track) onTapTrack;
   final void Function(Track track) onEnterSelectionMode;
   final void Function(Track track) onToggleTrackSelection;
   final VoidCallback onExitSelectionMode;
@@ -38,7 +38,7 @@ class AlbumDetailView extends StatelessWidget {
     required this.onBack,
     required this.onPlayAlbum,
     required this.onAddAlbumToQueue,
-    required this.onPlayTrack,
+    required this.onTapTrack,
     required this.onEnterSelectionMode,
     required this.onToggleTrackSelection,
     required this.onExitSelectionMode,
@@ -390,7 +390,7 @@ class AlbumDetailView extends StatelessWidget {
                             onToggleFavorite: () => onToggleFavorite(track),
                             onTap: isSelectionMode
                                 ? () => onToggleTrackSelection(track)
-                                : () => onPlayTrack(index),
+                                : () => onTapTrack(track),
                             onLongPress: isSelectionMode
                                 ? null
                                 : () => onEnterSelectionMode(track),
