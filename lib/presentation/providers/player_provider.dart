@@ -123,6 +123,7 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
   final List<StreamSubscription> _subscriptions = [];
   Timer? _persistTimer;
   int _loadGeneration = 0;
+  bool _isShuttingDown = false;
   String? _activeBookmarkPath;
   ProviderSubscription<Set<int>>? _favoritesSub;
 
@@ -886,16 +887,45 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
     await prefs.setDouble(_volumeKey, state.volume);
   }
 
+  Future<void> prepareForShutdown() async {
+    if (_isShuttingDown) return;
+    _isShuttingDown = true;
+    _loadGeneration++;
+    _persistTimer?.cancel();
+    _persistTimer = null;
+    for (final sub in _subscriptions) {
+      await sub.cancel();
+    }
+    _subscriptions.clear();
+    _favoritesSub?.close();
+    _favoritesSub = null;
+    try {
+      await _saveCurrentState();
+    } catch (_) {}
+    try {
+      await _player.stop();
+    } catch (_) {}
+    try {
+      await _player.dispose();
+    } catch (_) {}
+    try {
+      await _releaseActiveBookmark();
+    } catch (_) {}
+  }
+
   @override
   void dispose() {
     _loadGeneration++;
     _persistTimer?.cancel();
     _favoritesSub?.close();
-    unawaited(_releaseActiveBookmark());
-    _saveCurrentState();
+    if (!_isShuttingDown) {
+      unawaited(_releaseActiveBookmark());
+      unawaited(_saveCurrentState());
+    }
     for (final sub in _subscriptions) {
       sub.cancel();
     }
+    _subscriptions.clear();
     super.dispose();
   }
 }
