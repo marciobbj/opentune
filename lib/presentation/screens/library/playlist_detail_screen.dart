@@ -18,8 +18,13 @@ import '../../shared/edit_track_dialog.dart';
 
 class PlaylistDetailScreen extends ConsumerStatefulWidget {
   final Playlist playlist;
+  final VoidCallback? onBack;
 
-  const PlaylistDetailScreen({super.key, required this.playlist});
+  const PlaylistDetailScreen({
+    super.key,
+    required this.playlist,
+    this.onBack,
+  });
 
   @override
   ConsumerState<PlaylistDetailScreen> createState() =>
@@ -148,9 +153,16 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
           SliverAppBar(
             expandedHeight: 180,
             pinned: true,
+            primary: widget.onBack == null,
             backgroundColor: context.colors.bgDark,
             leading: IconButton(
-              onPressed: () => Navigator.pop(context),
+              onPressed: () {
+                if (widget.onBack != null) {
+                  widget.onBack!();
+                } else {
+                  Navigator.pop(context);
+                }
+              },
               icon: Container(
                 padding: const EdgeInsets.all(6),
                 decoration: BoxDecoration(
@@ -427,9 +439,11 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
       playlistId: _playlist.id,
       isFavoritesQueue: _playlist.isFavorites,
     );
-    // Switch to Player tab
+    // Switch to Player tab (preserve open playlist when embedded in-tab)
     ref.read(navigationProvider.notifier).state = 1;
-    Navigator.pop(context);
+    if (widget.onBack == null) {
+      Navigator.pop(context);
+    }
   }
 
   void _openTrack(Track track, int index) {
@@ -440,9 +454,11 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
       playlistId: _playlist.id,
       isFavoritesQueue: _playlist.isFavorites,
     );
-    // Switch to Player tab
+    // Switch to Player tab (preserve open playlist when embedded in-tab)
     ref.read(navigationProvider.notifier).state = 1;
-    Navigator.pop(context);
+    if (widget.onBack == null) {
+      Navigator.pop(context);
+    }
   }
 
   void _showRenamePlaylistDialog() {
@@ -540,7 +556,11 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                 if (ctx.mounted) Navigator.pop(ctx);
                 await LocalDatabase.deletePlaylist(_playlist.id!);
                 if (mounted) {
-                  Navigator.pop(context);
+                  if (widget.onBack != null) {
+                    widget.onBack!();
+                  } else {
+                    Navigator.pop(context);
+                  }
                 }
               },
               style: ElevatedButton.styleFrom(
@@ -1324,19 +1344,52 @@ class _PlaylistTrackTile extends StatelessWidget {
               children: [
                 // Track number
                 SizedBox(
-                  width: 28,
+                  width: 24,
                   child: Text(
                     '$index',
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       color: color.withValues(alpha: 0.7),
-                      fontSize: 14,
+                      fontSize: 13,
                       fontWeight: FontWeight.w600,
                       fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
                 ),
                 const SizedBox(width: 10),
+                // Album artwork
+                Container(
+                  width: 42,
+                  height: 42,
+                  decoration: BoxDecoration(
+                    color: color.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child:
+                      track.albumArtPath != null &&
+                          File(track.albumArtPath!).existsSync()
+                      ? Image.file(
+                          File(track.albumArtPath!),
+                          width: 42,
+                          height: 42,
+                          fit: BoxFit.cover,
+                          cacheWidth: 84,
+                          cacheHeight: 84,
+                          filterQuality: FilterQuality.low,
+                          errorBuilder: (_, _, _) => Icon(
+                            Icons.music_note_rounded,
+                            color: color,
+                            size: 20,
+                          ),
+                        )
+                      : Icon(
+                          Icons.music_note_rounded,
+                          color: color,
+                          size: 20,
+                        ),
+                ),
+                const SizedBox(width: 12),
                 // Track info
                 Expanded(
                   child: Column(

@@ -14,12 +14,19 @@ class AppTheme {
       colorScheme: ColorScheme.light(
         primary: primary,
         secondary: AppColors.secondary,
+        secondaryContainer: primary.withValues(alpha: 0.16),
         surface: Colors.white,
         error: AppColors.error,
         onPrimary: Colors.white,
         onSecondary: Colors.white,
+        onSecondaryContainer: const Color(0xFF0F172A),
         onSurface: const Color(0xFF0F172A),
         onError: Colors.white,
+      ),
+      chipTheme: ChipThemeData(
+        surfaceTintColor: Colors.transparent,
+        selectedColor: primary,
+        pressElevation: 0,
       ),
       textTheme: GoogleFonts.interTextTheme(
         TextTheme(
@@ -135,12 +142,19 @@ class AppTheme {
       colorScheme: ColorScheme.dark(
         primary: primary,
         secondary: AppColors.secondary,
+        secondaryContainer: primary.withValues(alpha: 0.18),
         surface: AppColors.surface,
         error: AppColors.error,
         onPrimary: AppColors.bgDarkest,
         onSecondary: AppColors.textPrimary,
+        onSecondaryContainer: AppColors.textPrimary,
         onSurface: AppColors.textPrimary,
         onError: AppColors.textPrimary,
+      ),
+      chipTheme: ChipThemeData(
+        surfaceTintColor: Colors.transparent,
+        selectedColor: primary,
+        pressElevation: 0,
       ),
       textTheme: GoogleFonts.interTextTheme(
         TextTheme(

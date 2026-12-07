@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -14,13 +15,21 @@ import 'package:opentune/presentation/providers/navigation_provider.dart';
 import 'package:opentune/presentation/providers/player_provider.dart';
 import 'package:opentune/presentation/screens/library/album_detail_screen.dart';
 import 'package:opentune/presentation/screens/library/library_screen.dart';
+import 'package:opentune/presentation/screens/library/playlist_detail_screen.dart';
 
 class _FakePlayerNotifier extends StateNotifier<PlayerState>
     implements PlayerNotifier {
+  final List<Track> loadTrackCalls = [];
   final List<(List<Track>, bool)> addToQueueCalls = [];
   final List<(List<Track>, int)> loadQueueCalls = [];
 
   _FakePlayerNotifier([super.initial = const PlayerState()]);
+
+  @override
+  Future<void> loadTrack(Track track, {bool startFromBeginning = false}) async {
+    loadTrackCalls.add(track);
+    state = state.copyWith(currentTrack: track);
+  }
 
   @override
   Future<void> loadQueue(
@@ -162,7 +171,7 @@ void main() {
       expect(groups[2].isUnknownAlbum, isTrue);
     });
 
-    test('uses Various Artists when multiple artists share an album', () {
+    test('uses Various Artists only for true compilations without a main artist', () {
       final tracks = [
         makeTrack(
           id: 1,
@@ -176,11 +185,133 @@ void main() {
           artist: 'Redbone',
           album: 'Awesome Mix Vol. 1',
         ),
+        makeTrack(
+          id: 3,
+          title: 'Moonage Daydream',
+          artist: 'David Bowie',
+          album: 'Awesome Mix Vol. 1',
+        ),
       ];
 
       final groups = AlbumGroup.groupTracks(tracks);
       expect(groups.single.artist, 'Various Artists');
-      expect(groups.single.totalDuration, const Duration(minutes: 6));
+      expect(groups.single.totalDuration, const Duration(minutes: 9));
+    });
+
+    test('resolves primary artist across featuring and collaboration tags', () {
+      final tracks = [
+        makeTrack(
+          id: 1,
+          title: 'HUMBLE.',
+          artist: 'Kendrick Lamar',
+          album: 'DAMN.',
+        ),
+        makeTrack(
+          id: 2,
+          title: 'LOYALTY.',
+          artist: 'Kendrick Lamar feat. Rihanna',
+          album: 'DAMN.',
+        ),
+        makeTrack(
+          id: 3,
+          title: 'XXX.',
+          artist: 'Kendrick Lamar, U2',
+          album: 'DAMN.',
+        ),
+        makeTrack(
+          id: 4,
+          title: 'One Kiss',
+          artist: 'Calvin Harris, Dua Lipa',
+          album: 'Funk Wav Bounces',
+        ),
+        makeTrack(
+          id: 5,
+          title: 'Promises',
+          artist: 'Calvin Harris & Sam Smith',
+          album: 'Funk Wav Bounces',
+        ),
+        makeTrack(
+          id: 6,
+          title: 'Bridge over Troubled Water',
+          artist: 'Simon & Garfunkel',
+          album: 'Bridge over Troubled Water',
+        ),
+        makeTrack(
+          id: 7,
+          title: 'The Boxer',
+          artist: 'Simon & Garfunkel',
+          album: 'Bridge over Troubled Water',
+        ),
+      ];
+
+      final groups = AlbumGroup.groupTracks(
+        tracks,
+        sortField: AlbumSortField.title,
+        ascending: true,
+      );
+      expect(groups, hasLength(3));
+      expect(groups[0].name, 'Bridge over Troubled Water');
+      expect(groups[0].artist, 'Simon & Garfunkel');
+      expect(groups[1].name, 'DAMN.');
+      expect(groups[1].artist, 'Kendrick Lamar');
+      expect(groups[2].name, 'Funk Wav Bounces');
+      expect(groups[2].artist, 'Calvin Harris');
+    });
+
+    test('resolves dominant main artist when most tracks belong to one artist', () {
+      final tracks = [
+        makeTrack(
+          id: 1,
+          title: 'Give Life Back to Music',
+          artist: 'Daft Punk',
+          album: 'Random Access Memories',
+        ),
+        makeTrack(
+          id: 2,
+          title: 'Instant Crush',
+          artist: 'Daft Punk',
+          album: 'Random Access Memories',
+        ),
+        makeTrack(
+          id: 3,
+          title: 'Giorgio by Moroder',
+          artist: 'Giorgio Moroder',
+          album: 'Random Access Memories',
+        ),
+      ];
+
+      final groups = AlbumGroup.groupTracks(tracks);
+      expect(groups.single.artist, 'Daft Punk');
+    });
+
+    test('sorts albums alphabetically by title keeping Unknown Album last', () {
+      final tracks = [
+        makeTrack(id: 1, title: 'Loose', artist: 'X', album: ''),
+        makeTrack(id: 2, title: 'Z Track', artist: 'A', album: 'Zebra'),
+        makeTrack(id: 3, title: 'A Track', artist: 'Z', album: 'Alpha'),
+      ];
+
+      final asc = AlbumGroup.groupTracks(
+        tracks,
+        sortField: AlbumSortField.title,
+        ascending: true,
+      );
+      expect(asc.map((g) => g.name).toList(), [
+        'Alpha',
+        'Zebra',
+        AlbumGroup.unknownAlbumName,
+      ]);
+
+      final desc = AlbumGroup.groupTracks(
+        tracks,
+        sortField: AlbumSortField.title,
+        ascending: false,
+      );
+      expect(desc.map((g) => g.name).toList(), [
+        'Zebra',
+        'Alpha',
+        AlbumGroup.unknownAlbumName,
+      ]);
     });
 
     test('sorts by dateAdded descending using latest track timestamp', () {
@@ -224,6 +355,109 @@ void main() {
         AlbumGroup.formatTotalDuration(const Duration(hours: 1, minutes: 15)),
         '1h 15m',
       );
+    });
+
+    test('collectDistinctAlbumArtPaths deduplicates by album across per-track art files', () {
+      final tracks = [
+        makeTrack(id: 1, title: 'A1', artist: 'Art1', album: 'Album A')
+            .copyWith(albumArtPath: '/art/hash_a1.jpg'),
+        makeTrack(id: 2, title: 'A2', artist: 'Art1', album: 'Album A')
+            .copyWith(albumArtPath: '/art/hash_a2.jpg'),
+        makeTrack(id: 3, title: 'B1', artist: 'Art2', album: 'Album B'),
+        makeTrack(id: 4, title: 'B2', artist: 'Art2', album: ' album b ')
+            .copyWith(albumArtPath: '/art/hash_b2.jpg'),
+        makeTrack(id: 5, title: 'C1', artist: 'Art3', album: 'Album C')
+            .copyWith(albumArtPath: '/art/hash_c1.jpg'),
+        makeTrack(id: 6, title: 'D1', artist: 'Art4', album: 'Album D')
+            .copyWith(albumArtPath: '/art/hash_d1.jpg'),
+        makeTrack(id: 7, title: 'E1', artist: 'Art5', album: 'Album E')
+            .copyWith(albumArtPath: '/art/hash_e1.jpg'),
+      ];
+
+      final paths = AlbumGroup.collectDistinctAlbumArtPaths(
+        tracks,
+        fileExists: (_) => true,
+      );
+
+      expect(paths, [
+        '/art/hash_a1.jpg',
+        '/art/hash_b2.jpg',
+        '/art/hash_c1.jpg',
+        '/art/hash_d1.jpg',
+      ]);
+    });
+
+    test('collectDistinctAlbumArtPaths deduplicates identical image files across different albums', () async {
+      final dir = await Directory.systemTemp.createTemp('opentune_art_fp_');
+      try {
+        final cover1a = File('${dir.path}/cover1a.png')
+          ..writeAsBytesSync([1, 2, 3, 4, 5]);
+        final cover1b = File('${dir.path}/cover1b.png')
+          ..writeAsBytesSync([1, 2, 3, 4, 5]);
+        final cover2 = File('${dir.path}/cover2.png')
+          ..writeAsBytesSync([9, 8, 7, 6, 5]);
+
+        final tracks = [
+          makeTrack(id: 1, title: 'T1', artist: 'A1', album: 'Primary Colours')
+              .copyWith(albumArtPath: cover1a.path),
+          makeTrack(
+            id: 2,
+            title: 'T2',
+            artist: 'A2',
+            album: 'Primary Colours (Deluxe)',
+          ).copyWith(albumArtPath: cover1b.path),
+          makeTrack(id: 3, title: 'T3', artist: 'A3', album: 'Another Album')
+              .copyWith(albumArtPath: cover2.path),
+        ];
+
+        final paths = AlbumGroup.collectDistinctAlbumArtPaths(tracks);
+        expect(paths, [cover1a.path, cover2.path]);
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
+
+    test('collectVisuallyDistinctAlbumArtPaths deduplicates visually similar re-encoded covers', () async {
+      // Simulate two re-encoded versions of the same white cover (diff <= 3/255)
+      // vs a completely different dark red cover.
+      final whiteCoverA = Uint8List.fromList(
+        List<int>.generate(8 * 8 * 4, (i) => i % 4 == 3 ? 255 : 240),
+      );
+      final whiteCoverB = Uint8List.fromList(
+        List<int>.generate(8 * 8 * 4, (i) => i % 4 == 3 ? 255 : 237),
+      );
+      final darkRedCover = Uint8List.fromList(
+        List<int>.generate(8 * 8 * 4, (i) {
+          return switch (i % 4) {
+            0 => 140,
+            1 => 20,
+            2 => 20,
+            _ => 255,
+          };
+        }),
+      );
+
+      final sigs = <String, Uint8List>{
+        '/art/white_a.png': whiteCoverA,
+        '/art/white_b.png': whiteCoverB,
+        '/art/red.png': darkRedCover,
+      };
+
+      final tracks = [
+        makeTrack(id: 1, title: 'T1', artist: 'A1', album: 'Alb 1')
+            .copyWith(albumArtPath: '/art/white_a.png'),
+        makeTrack(id: 2, title: 'T2', artist: 'A2', album: 'Alb 2')
+            .copyWith(albumArtPath: '/art/white_b.png'),
+        makeTrack(id: 3, title: 'T3', artist: 'A3', album: 'Alb 3')
+            .copyWith(albumArtPath: '/art/red.png'),
+      ];
+
+      final paths = await AlbumGroup.collectVisuallyDistinctAlbumArtPaths(
+        tracks,
+        signatureLoader: (path) async => sigs[path],
+      );
+
+      expect(paths, ['/art/white_a.png', '/art/red.png']);
     });
   });
 
@@ -304,7 +538,7 @@ void main() {
     }
 
     testWidgets(
-      'shows only Date Added and Artist sort chips in Albums mode, keeps bottom nav visible, and preserves opened album when returning from Player',
+      'shows Date Added, Title, and Artist sort chips in Albums mode, keeps bottom nav visible, and preserves opened album when returning from Player',
       (tester) async {
         final fakePlayer = _FakePlayerNotifier();
         await pumpHost(tester, fakePlayer);
@@ -321,10 +555,10 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('ALBUMS'), findsOneWidget);
-        // Only Date Added and Artist sort chips exist in Albums mode
+        // Date Added, Title, and Artist sort chips exist in Albums mode
         expect(find.widgetWithText(ChoiceChip, 'Date Added'), findsOneWidget);
+        expect(find.widgetWithText(ChoiceChip, 'Title'), findsOneWidget);
         expect(find.widgetWithText(ChoiceChip, 'Artist'), findsOneWidget);
-        expect(find.widgetWithText(ChoiceChip, 'Title'), findsNothing);
         expect(find.widgetWithText(ChoiceChip, 'Album'), findsNothing);
 
         expect(find.text('A Night at the Opera'), findsOneWidget);
@@ -362,13 +596,14 @@ void main() {
         expect(fakePlayer.addToQueueCalls, hasLength(2));
         expect(fakePlayer.addToQueueCalls.last.$1, hasLength(2));
 
-        // Tap a track -> switches to Player tab
+        // Tap a track -> opens track in Player WITHOUT modifying the queue
         await tester.tap(find.text('Love of My Life'));
         await tester.pumpAndSettle();
 
-        expect(fakePlayer.loadQueueCalls, hasLength(1));
-        expect(fakePlayer.loadQueueCalls.first.$1, hasLength(2));
-        expect(fakePlayer.loadQueueCalls.first.$2, 1);
+        expect(fakePlayer.loadTrackCalls, hasLength(1));
+        expect(fakePlayer.loadTrackCalls.single.title, 'Love of My Life');
+        expect(fakePlayer.loadQueueCalls, isEmpty);
+        expect(fakePlayer.addToQueueCalls, hasLength(2));
         expect(find.text('Back to Library'), findsOneWidget);
 
         // Press Back in Player -> returns to the EXACT same opened album!
@@ -378,6 +613,17 @@ void main() {
         expect(find.byType(AlbumDetailView), findsOneWidget);
         expect(find.text('Bohemian Rhapsody'), findsOneWidget);
         expect(find.text('Love of My Life'), findsOneWidget);
+
+        // Explicit "Play" button loads the full album queue
+        await tester.tap(find.text('Play'));
+        await tester.pumpAndSettle();
+
+        expect(fakePlayer.loadQueueCalls, hasLength(1));
+        expect(fakePlayer.loadQueueCalls.first.$1, hasLength(2));
+        expect(fakePlayer.loadQueueCalls.first.$2, 0);
+
+        await tester.tap(find.text('Back to Library'));
+        await tester.pumpAndSettle();
 
         // Tap "Albums" back button inside AlbumDetailView -> slides back to albums list
         await tester.tap(find.text('Albums'));
@@ -404,5 +650,74 @@ void main() {
       expect(find.text('ALL TRACKS'), findsOneWidget);
       expect(find.text('Bohemian Rhapsody'), findsOneWidget);
     });
+
+    testWidgets(
+      'supports multi-selection inside an album and bulk adding to a playlist',
+      (tester) async {
+        final fakePlayer = _FakePlayerNotifier();
+        await pumpHost(tester, fakePlayer);
+
+        await tester.tap(find.text('Albums'));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('A Night at the Opera'));
+        await tester.pumpAndSettle();
+
+        // Long-press a track to enter multi-selection mode
+        await tester.longPress(find.text('Bohemian Rhapsody'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('1 selected'), findsOneWidget);
+        expect(find.text('Playlist'), findsOneWidget);
+
+        // "All" selects only the 2 tracks of this album (not Abbey Road's track)
+        await tester.tap(find.text('All'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('2 selected'), findsOneWidget);
+        expect(find.text('None'), findsOneWidget);
+
+        // Open bulk "Playlist" sheet
+        await tester.tap(find.text('Playlist'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Add 2 tracks to playlist'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'Playlists tab lists playlists with search/sort and opens PlaylistDetailScreen in-tab',
+      (tester) async {
+        final fakePlayer = _FakePlayerNotifier();
+        await pumpHost(tester, fakePlayer);
+
+        // Switch to Playlists mode
+        await tester.tap(find.text('Playlists'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('PLAYLISTS'), findsOneWidget);
+        expect(find.widgetWithText(ChoiceChip, 'Recent'), findsOneWidget);
+        expect(find.widgetWithText(ChoiceChip, 'Title'), findsOneWidget);
+        expect(find.widgetWithText(ChoiceChip, 'Track Count'), findsOneWidget);
+        expect(find.text('Favorites'), findsOneWidget);
+
+        // Open Favorites playlist in-tab (bottom NavigationBar stays visible)
+        await tester.tap(find.text('Favorites'));
+        await tester.pump();
+        for (var i = 0; i < 20; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 50)),
+          );
+          await tester.pump();
+          if (find.byType(CircularProgressIndicator).evaluate().isEmpty) {
+            break;
+          }
+        }
+        await tester.pumpAndSettle();
+
+        expect(find.byType(PlaylistDetailScreen), findsOneWidget);
+        expect(find.byType(NavigationBar), findsOneWidget);
+      },
+    );
   });
 }
