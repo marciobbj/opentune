@@ -2172,80 +2172,59 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
   }
 
   void _bulkAddToPlaylist() {
-    if (_playlists.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: const Text('Create a playlist first'),
-          backgroundColor: context.colors.warning,
-        ),
-      );
-      return;
-    }
+    final selectedIds = List<int>.from(_selectedTrackIds);
+    final count = selectedIds.length;
+    if (count == 0) return;
 
-    final count = _selectedTrackIds.length;
     showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
       backgroundColor: context.colors.bgCard,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
       builder: (ctx) {
+        final maxHeight = MediaQuery.sizeOf(ctx).height * 0.72;
         return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 36,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: context.colors.surfaceBorder,
-                    borderRadius: BorderRadius.circular(2),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: maxHeight),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 36,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: context.colors.surfaceBorder,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
                   ),
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  'Add $count track${count > 1 ? "s" : ""} to playlist',
-                  style: TextStyle(
-                    color: context.colors.textPrimary,
-                    fontSize: 18,
-                    fontWeight: FontWeight.w600,
+                  const SizedBox(height: 16),
+                  Text(
+                    'Add $count track${count > 1 ? "s" : ""} to playlist',
+                    style: TextStyle(
+                      color: context.colors.textPrimary,
+                      fontSize: 18,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 12),
-                ..._playlists.map((playlist) {
-                  return ListTile(
-                    leading: Icon(
-                      playlist.isFavorites
-                          ? Icons.star_rounded
-                          : Icons.folder_rounded,
-                      color: playlist.isFavorites
-                          ? context.colors.favorite
-                          : context.colors.markerColors[(playlist.id ?? 0) %
-                                context.colors.markerColors.length],
-                    ),
-                    title: Text(
-                      playlist.name,
-                      style: TextStyle(color: context.colors.textPrimary),
-                    ),
-                    subtitle: Text(
-                      '${playlist.trackIds.length} tracks',
-                      style: TextStyle(
-                        color: context.colors.textMuted,
-                        fontSize: 12,
-                      ),
-                    ),
+                  const SizedBox(height: 12),
+                  _buildNewPlaylistSheetTile(
+                    subtitle:
+                        'Create a new playlist with $count track${count > 1 ? "s" : ""}',
                     onTap: () async {
-                      int added = 0;
-                      for (final trackId in _selectedTrackIds) {
-                        if (!playlist.trackIds.contains(trackId)) {
-                          await LocalDatabase.addTrackToPlaylist(
-                            playlist.id!,
-                            trackId,
-                          );
-                          added++;
-                        }
+                      final created = await _showCreatePlaylistDialog(
+                        confirmLabel: 'Create & Add',
+                        reloadAfterCreate: false,
+                      );
+                      if (created == null || created.id == null) return;
+                      for (final trackId in selectedIds) {
+                        await LocalDatabase.addTrackToPlaylist(
+                          created.id!,
+                          trackId,
+                        );
                       }
                       if (ctx.mounted) Navigator.pop(ctx);
                       _exitSelectionMode();
@@ -2254,16 +2233,83 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
                         ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(
                             content: Text(
-                              'Added $added track${added > 1 ? "s" : ""} to "${playlist.name}"',
+                              'Added $count track${count > 1 ? "s" : ""} to "${created.name}"',
                             ),
                             backgroundColor: context.colors.success,
                           ),
                         );
                       }
                     },
-                  );
-                }),
-              ],
+                  ),
+                  if (_playlists.isNotEmpty) ...[
+                    Divider(
+                      height: 16,
+                      color: context.colors.surfaceBorder.withValues(
+                        alpha: 0.25,
+                      ),
+                    ),
+                    Flexible(
+                      child: ListView.builder(
+                        shrinkWrap: true,
+                        itemCount: _playlists.length,
+                        itemBuilder: (itemCtx, index) {
+                          final playlist = _playlists[index];
+                          return ListTile(
+                            leading: Icon(
+                              playlist.isFavorites
+                                  ? Icons.star_rounded
+                                  : Icons.folder_rounded,
+                              color: playlist.isFavorites
+                                  ? context.colors.favorite
+                                  : context.colors.markerColors[(playlist.id ??
+                                            0) %
+                                        context.colors.markerColors.length],
+                            ),
+                            title: Text(
+                              playlist.name,
+                              style: TextStyle(
+                                color: context.colors.textPrimary,
+                              ),
+                            ),
+                            subtitle: Text(
+                              '${playlist.trackIds.length} tracks',
+                              style: TextStyle(
+                                color: context.colors.textMuted,
+                                fontSize: 12,
+                              ),
+                            ),
+                            onTap: () async {
+                              int added = 0;
+                              for (final trackId in selectedIds) {
+                                if (!playlist.trackIds.contains(trackId)) {
+                                  await LocalDatabase.addTrackToPlaylist(
+                                    playlist.id!,
+                                    trackId,
+                                  );
+                                  added++;
+                                }
+                              }
+                              if (ctx.mounted) Navigator.pop(ctx);
+                              _exitSelectionMode();
+                              _loadData();
+                              if (mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      'Added $added track${added != 1 ? "s" : ""} to "${playlist.name}"',
+                                    ),
+                                    backgroundColor: context.colors.success,
+                                  ),
+                                );
+                              }
+                            },
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ],
+              ),
             ),
           ),
         );
@@ -2414,7 +2460,45 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     );
   }
 
-  void _showCreatePlaylistDialog() {
+  Widget _buildNewPlaylistSheetTile({
+    required String subtitle,
+    required VoidCallback onTap,
+  }) {
+    final primary = Theme.of(context).colorScheme.primary;
+    return ListTile(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      tileColor: primary.withValues(alpha: 0.08),
+      leading: Container(
+        width: 36,
+        height: 36,
+        decoration: BoxDecoration(
+          color: primary.withValues(alpha: 0.16),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Icon(Icons.add_rounded, color: primary, size: 22),
+      ),
+      title: Text(
+        'New Playlist',
+        style: TextStyle(
+          color: primary,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      subtitle: Text(
+        subtitle,
+        style: TextStyle(
+          color: context.colors.textMuted,
+          fontSize: 12,
+        ),
+      ),
+      onTap: onTap,
+    );
+  }
+
+  Future<Playlist?> _showCreatePlaylistDialog({
+    String confirmLabel = 'Create',
+    bool reloadAfterCreate = true,
+  }) async {
     final nameController = TextEditingController();
     final descController = TextEditingController();
 
@@ -2427,9 +2511,25 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       {'name': 'Originals', 'icon': '✨'},
     ];
 
-    showDialog(
+    final created = await showDialog<Playlist>(
       context: context,
       builder: (ctx) {
+        Future<void> submit() async {
+          final name = nameController.text.trim();
+          if (name.isEmpty) return;
+          final now = DateTime.now();
+          final playlist = Playlist(
+            name: name,
+            description: descController.text.trim(),
+            createdAt: now,
+            updatedAt: now,
+          );
+          final id = await LocalDatabase.insertPlaylist(playlist);
+          if (ctx.mounted) {
+            Navigator.pop(ctx, playlist.copyWith(id: id));
+          }
+        }
+
         return AlertDialog(
           backgroundColor: context.colors.bgCard,
           shape: RoundedRectangleBorder(
@@ -2451,6 +2551,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
                 TextField(
                   controller: nameController,
                   autofocus: true,
+                  textInputAction: TextInputAction.done,
+                  onSubmitted: (_) => submit(),
                   style: TextStyle(color: context.colors.textPrimary),
                   decoration: InputDecoration(
                     labelText: 'Playlist Name',
@@ -2531,20 +2633,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
               child: const Text('Cancel'),
             ),
             ElevatedButton(
-              onPressed: () async {
-                final name = nameController.text.trim();
-                if (name.isEmpty) return;
-                final now = DateTime.now();
-                final playlist = Playlist(
-                  name: name,
-                  description: descController.text.trim(),
-                  createdAt: now,
-                  updatedAt: now,
-                );
-                await LocalDatabase.insertPlaylist(playlist);
-                if (ctx.mounted) Navigator.pop(ctx);
-                _loadData();
-              },
+              onPressed: submit,
               style: ElevatedButton.styleFrom(
                 backgroundColor: Theme.of(context).colorScheme.primary,
                 foregroundColor: context.colors.bgDarkest,
@@ -2552,15 +2641,20 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
                   borderRadius: BorderRadius.circular(10),
                 ),
               ),
-              child: const Text(
-                'Create',
-                style: TextStyle(fontWeight: FontWeight.w600),
+              child: Text(
+                confirmLabel,
+                style: const TextStyle(fontWeight: FontWeight.w600),
               ),
             ),
           ],
         );
       },
     );
+
+    if (created != null && reloadAfterCreate) {
+      _loadData();
+    }
+    return created;
   }
 
   void _showPlaylistOptions(Playlist playlist) {
@@ -2691,104 +2785,148 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
   }
 
   void _showAddToPlaylistDialog(Track track) {
-    if (_playlists.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Create a playlist first'),
-          backgroundColor: context.colors.warning,
-        ),
-      );
-      return;
-    }
-
     showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
       backgroundColor: context.colors.bgCard,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
       builder: (ctx) {
+        final maxHeight = MediaQuery.sizeOf(ctx).height * 0.72;
         return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 36,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: context.colors.surfaceBorder,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  'Add to Playlist',
-                  style: TextStyle(
-                    color: context.colors.textPrimary,
-                    fontSize: 18,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                ..._playlists.map((playlist) {
-                  final alreadyAdded = playlist.trackIds.contains(track.id);
-                  return ListTile(
-                    leading: Icon(
-                      alreadyAdded
-                          ? Icons.check_circle_rounded
-                          : playlist.isFavorites
-                          ? Icons.star_rounded
-                          : Icons.folder_rounded,
-                      color: alreadyAdded
-                          ? context.colors.success
-                          : playlist.isFavorites
-                          ? context.colors.favorite
-                          : context.colors.markerColors[(playlist.id ?? 0) %
-                                context.colors.markerColors.length],
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: maxHeight),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 36,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: context.colors.surfaceBorder,
+                      borderRadius: BorderRadius.circular(2),
                     ),
-                    title: Text(
-                      playlist.name,
-                      style: TextStyle(color: context.colors.textPrimary),
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    'Add to Playlist',
+                    style: TextStyle(
+                      color: context.colors.textPrimary,
+                      fontSize: 18,
+                      fontWeight: FontWeight.w600,
                     ),
-                    subtitle: Text(
-                      '${playlist.trackIds.length} tracks',
-                      style: TextStyle(
-                        color: context.colors.textMuted,
-                        fontSize: 12,
+                  ),
+                  const SizedBox(height: 12),
+                  _buildNewPlaylistSheetTile(
+                    subtitle: 'Create a new playlist and add this track',
+                    onTap: () async {
+                      final created = await _showCreatePlaylistDialog(
+                        confirmLabel: 'Create & Add',
+                        reloadAfterCreate: false,
+                      );
+                      if (created == null || created.id == null) return;
+                      await LocalDatabase.addTrackToPlaylist(
+                        created.id!,
+                        track.id!,
+                      );
+                      if (ctx.mounted) Navigator.pop(ctx);
+                      _loadData();
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text('Added to "${created.name}"'),
+                            backgroundColor: context.colors.success,
+                          ),
+                        );
+                      }
+                    },
+                  ),
+                  if (_playlists.isNotEmpty) ...[
+                    Divider(
+                      height: 16,
+                      color: context.colors.surfaceBorder.withValues(
+                        alpha: 0.25,
                       ),
                     ),
-                    trailing: alreadyAdded
-                        ? Text(
-                            'Added',
-                            style: TextStyle(
-                              color: context.colors.success,
-                              fontSize: 12,
+                    Flexible(
+                      child: ListView.builder(
+                        shrinkWrap: true,
+                        itemCount: _playlists.length,
+                        itemBuilder: (itemCtx, index) {
+                          final playlist = _playlists[index];
+                          final alreadyAdded = playlist.trackIds.contains(
+                            track.id,
+                          );
+                          return ListTile(
+                            leading: Icon(
+                              alreadyAdded
+                                  ? Icons.check_circle_rounded
+                                  : playlist.isFavorites
+                                  ? Icons.star_rounded
+                                  : Icons.folder_rounded,
+                              color: alreadyAdded
+                                  ? context.colors.success
+                                  : playlist.isFavorites
+                                  ? context.colors.favorite
+                                  : context.colors.markerColors[(playlist.id ??
+                                            0) %
+                                        context.colors.markerColors.length],
                             ),
-                          )
-                        : null,
-                    onTap: alreadyAdded
-                        ? null
-                        : () async {
-                            await LocalDatabase.addTrackToPlaylist(
-                              playlist.id!,
-                              track.id!,
-                            );
-                            if (ctx.mounted) Navigator.pop(ctx);
-                            _loadData();
-                            if (mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text('Added to "${playlist.name}"'),
-                                  backgroundColor: context.colors.success,
-                                ),
-                              );
-                            }
-                          },
-                  );
-                }),
-              ],
+                            title: Text(
+                              playlist.name,
+                              style: TextStyle(
+                                color: context.colors.textPrimary,
+                              ),
+                            ),
+                            subtitle: Text(
+                              '${playlist.trackIds.length} tracks',
+                              style: TextStyle(
+                                color: context.colors.textMuted,
+                                fontSize: 12,
+                              ),
+                            ),
+                            trailing: alreadyAdded
+                                ? Text(
+                                    'Added',
+                                    style: TextStyle(
+                                      color: context.colors.success,
+                                      fontSize: 12,
+                                    ),
+                                  )
+                                : null,
+                            onTap: alreadyAdded
+                                ? null
+                                : () async {
+                                    await LocalDatabase.addTrackToPlaylist(
+                                      playlist.id!,
+                                      track.id!,
+                                    );
+                                    if (ctx.mounted) Navigator.pop(ctx);
+                                    _loadData();
+                                    if (mounted) {
+                                      ScaffoldMessenger.of(
+                                        context,
+                                      ).showSnackBar(
+                                        SnackBar(
+                                          content: Text(
+                                            'Added to "${playlist.name}"',
+                                          ),
+                                          backgroundColor:
+                                              context.colors.success,
+                                        ),
+                                      );
+                                    }
+                                  },
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ],
+              ),
             ),
           ),
         );
