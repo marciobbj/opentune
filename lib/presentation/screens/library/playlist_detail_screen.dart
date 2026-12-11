@@ -43,6 +43,8 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
   /// trackId -> rank of when it was added to this playlist.
   Map<int, int> _addedRanks = {};
   bool _isLoading = true;
+  bool _isSelectionMode = false;
+  final Set<int> _selectedTrackIds = {};
   final ScrollController _sortScrollController = ScrollController();
 
   @override
@@ -80,6 +82,11 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
         _manualTracks = tracks;
         _addedRanks = addedRanks;
         _tracks = _sorted();
+        final validIds = _tracks.map((t) => t.id).whereType<int>().toSet();
+        _selectedTrackIds.retainAll(validIds);
+        if (_tracks.isEmpty) {
+          _isSelectionMode = false;
+        }
         _isLoading = false;
       });
       // Adding/removing tracks here changes which tracks are starred.
@@ -87,6 +94,53 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
         await ref.read(favoritesProvider.notifier).refresh();
       }
     }
+  }
+
+  void _enterSelectionMode([Track? initialTrack]) {
+    if (_tracks.isEmpty) return;
+    setState(() {
+      _isSelectionMode = true;
+      _selectedTrackIds.clear();
+      if (initialTrack?.id != null) {
+        _selectedTrackIds.add(initialTrack!.id!);
+      }
+    });
+  }
+
+  void _exitSelectionMode() {
+    setState(() {
+      _isSelectionMode = false;
+      _selectedTrackIds.clear();
+    });
+  }
+
+  void _toggleTrackSelection(Track track) {
+    final id = track.id;
+    if (id == null) return;
+    setState(() {
+      if (_selectedTrackIds.contains(id)) {
+        _selectedTrackIds.remove(id);
+        if (_selectedTrackIds.isEmpty) {
+          _isSelectionMode = false;
+        }
+      } else {
+        _selectedTrackIds.add(id);
+      }
+    });
+  }
+
+  void _selectAllTracks() {
+    setState(() {
+      _selectedTrackIds
+        ..clear()
+        ..addAll(_tracks.map((t) => t.id).whereType<int>());
+    });
+  }
+
+  void _deselectAllTracks() {
+    setState(() {
+      _selectedTrackIds.clear();
+    });
   }
 
   List<Track> _sorted() => sortPlaylistTracks(
@@ -144,289 +198,470 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
         ? context.colors.favorite
         : AppColors.markerColors[(_playlist.id ?? 0) %
               context.colors.markerColors.length];
+    final primary = Theme.of(context).colorScheme.primary;
+    final allSelected =
+        _tracks.isNotEmpty &&
+        _tracks.every((t) => _selectedTrackIds.contains(t.id));
 
-    return Scaffold(
-      backgroundColor: context.colors.bgDarkest,
-      body: CustomScrollView(
-        slivers: [
-          // App bar with gradient
-          SliverAppBar(
-            expandedHeight: 180,
-            pinned: true,
-            primary: widget.onBack == null,
-            backgroundColor: context.colors.bgDark,
-            leading: IconButton(
-              onPressed: () {
-                if (widget.onBack != null) {
-                  widget.onBack!();
-                } else {
-                  Navigator.pop(context);
-                }
-              },
-              icon: Container(
-                padding: const EdgeInsets.all(6),
-                decoration: BoxDecoration(
-                  color: context.colors.bgDarkest.withValues(alpha: 0.5),
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(
-                  Icons.arrow_back_rounded,
-                  color: context.colors.textPrimary,
-                  size: 20,
-                ),
-              ),
-            ),
-            actions: [
-              PopupMenuButton<String>(
-                icon: Icon(
-                  Icons.more_vert_rounded,
-                  color: context.colors.textPrimary,
-                ),
-                color: context.colors.bgCard,
-                itemBuilder: (ctx) => <PopupMenuEntry<String>>[
-                  PopupMenuItem(
-                    value: 'add',
-                    child: Row(
-                      children: [
-                        Icon(
-                          Icons.add_rounded,
-                          color: context.colors.textSecondary,
+    return PopScope(
+      canPop: !_isSelectionMode,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        if (_isSelectionMode) {
+          _exitSelectionMode();
+        }
+      },
+      child: Scaffold(
+        backgroundColor: context.colors.bgDarkest,
+        body: Stack(
+          children: [
+            CustomScrollView(
+              slivers: [
+                // App bar — switches cleanly to a pinned selection bar while selecting
+                if (_isSelectionMode)
+                  SliverAppBar(
+                    pinned: true,
+                    primary: widget.onBack == null,
+                    backgroundColor: context.colors.bgDark,
+                    leading: IconButton(
+                      onPressed: _exitSelectionMode,
+                      tooltip: 'Cancel selection',
+                      icon: Icon(
+                        Icons.close_rounded,
+                        color: context.colors.textPrimary,
+                        size: 22,
+                      ),
+                    ),
+                    title: Text(
+                      '${_selectedTrackIds.length} selected',
+                      style: TextStyle(
+                        color: context.colors.textPrimary,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 16,
+                      ),
+                    ),
+                    actions: [
+                      TextButton.icon(
+                        onPressed: allSelected
+                            ? _deselectAllTracks
+                            : _selectAllTracks,
+                        icon: Icon(
+                          allSelected
+                              ? Icons.deselect_rounded
+                              : Icons.select_all_rounded,
+                          size: 18,
+                        ),
+                        label: Text(allSelected ? 'None' : 'All'),
+                        style: TextButton.styleFrom(
+                          foregroundColor: primary,
+                          textStyle: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                  )
+                else
+                  SliverAppBar(
+                    expandedHeight: 180,
+                    pinned: true,
+                    primary: widget.onBack == null,
+                    backgroundColor: context.colors.bgDark,
+                    leading: IconButton(
+                      onPressed: () {
+                        if (widget.onBack != null) {
+                          widget.onBack!();
+                        } else {
+                          Navigator.pop(context);
+                        }
+                      },
+                      icon: Container(
+                        padding: const EdgeInsets.all(6),
+                        decoration: BoxDecoration(
+                          color: context.colors.bgDarkest.withValues(
+                            alpha: 0.5,
+                          ),
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(
+                          Icons.arrow_back_rounded,
+                          color: context.colors.textPrimary,
                           size: 20,
                         ),
-                        SizedBox(width: 8),
-                        Text(
-                          'Add Tracks',
-                          style: TextStyle(color: context.colors.textPrimary),
+                      ),
+                    ),
+                    actions: [
+                      PopupMenuButton<String>(
+                        icon: Icon(
+                          Icons.more_vert_rounded,
+                          color: context.colors.textPrimary,
                         ),
-                      ],
+                        color: context.colors.bgCard,
+                        itemBuilder: (ctx) => <PopupMenuEntry<String>>[
+                          if (_tracks.isNotEmpty)
+                            PopupMenuItem(
+                              value: 'select',
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.checklist_rounded,
+                                    color: context.colors.textSecondary,
+                                    size: 20,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    'Select Tracks',
+                                    style: TextStyle(
+                                      color: context.colors.textPrimary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          PopupMenuItem(
+                            value: 'add',
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.add_rounded,
+                                  color: context.colors.textSecondary,
+                                  size: 20,
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  'Add Tracks',
+                                  style: TextStyle(
+                                    color: context.colors.textPrimary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          PopupMenuItem(
+                            value: 'import',
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.file_upload_rounded,
+                                  color: context.colors.textSecondary,
+                                  size: 20,
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  'Import & Add',
+                                  style: TextStyle(
+                                    color: context.colors.textPrimary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (!_playlist.isFavorites) ...[
+                            const PopupMenuDivider(),
+                            PopupMenuItem(
+                              value: 'rename',
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.edit_rounded,
+                                    color: context.colors.textSecondary,
+                                    size: 20,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    'Rename Playlist',
+                                    style: TextStyle(
+                                      color: context.colors.textPrimary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            PopupMenuItem(
+                              value: 'delete',
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.delete_outline_rounded,
+                                    color: context.colors.error,
+                                    size: 20,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    'Delete Playlist',
+                                    style: TextStyle(
+                                      color: context.colors.error,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ],
+                        onSelected: (value) {
+                          if (value == 'select') _enterSelectionMode();
+                          if (value == 'add') _showAddExistingTracksDialog();
+                          if (value == 'import') _importAndAdd();
+                          if (value == 'rename') _showRenamePlaylistDialog();
+                          if (value == 'delete') _showDeletePlaylistDialog();
+                        },
+                      ),
+                    ],
+                    flexibleSpace: FlexibleSpaceBar(
+                      title: Text(
+                        _playlist.name,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 18,
+                        ),
+                      ),
+                      background: Container(
+                        decoration: BoxDecoration(
+                          color: color.withValues(alpha: 0.15),
+                        ),
+                        child: Center(
+                          child: Icon(
+                            _playlist.isFavorites
+                                ? Icons.star_rounded
+                                : Icons.folder_rounded,
+                            color: color.withValues(alpha: 0.3),
+                            size: 80,
+                          ),
+                        ),
+                      ),
                     ),
                   ),
-                  PopupMenuItem(
-                    value: 'import',
+
+                // Description
+                if (!_isSelectionMode && _playlist.description.isNotEmpty)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+                      child: Text(
+                        _playlist.description,
+                        style: TextStyle(
+                          color: context.colors.textMuted,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ),
+                  ),
+
+                // Track count
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
                     child: Row(
                       children: [
-                        Icon(
-                          Icons.file_upload_rounded,
-                          color: context.colors.textSecondary,
-                          size: 20,
-                        ),
-                        SizedBox(width: 8),
+                        Icon(Icons.music_note_rounded, color: color, size: 16),
+                        const SizedBox(width: 6),
                         Text(
-                          'Import & Add',
-                          style: TextStyle(color: context.colors.textPrimary),
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (!_playlist.isFavorites) ...[
-                    const PopupMenuDivider(),
-                    PopupMenuItem(
-                      value: 'rename',
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.edit_rounded,
+                          '${_tracks.length} track${_tracks.length != 1 ? "s" : ""}',
+                          style: TextStyle(
                             color: context.colors.textSecondary,
-                            size: 20,
+                            fontSize: 13,
                           ),
-                          SizedBox(width: 8),
-                          Text(
-                            'Rename Playlist',
-                            style: TextStyle(color: context.colors.textPrimary),
+                        ),
+                        const Spacer(),
+                        if (_tracks.isNotEmpty && !_isSelectionMode) ...[
+                          TextButton.icon(
+                            onPressed: _enterSelectionMode,
+                            icon: Icon(
+                              Icons.checklist_rounded,
+                              color: context.colors.textSecondary,
+                              size: 18,
+                            ),
+                            label: Text(
+                              'Select',
+                              style: TextStyle(
+                                color: context.colors.textSecondary,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          TextButton.icon(
+                            onPressed: _playAll,
+                            icon: Icon(
+                              Icons.play_arrow_rounded,
+                              color: color,
+                              size: 18,
+                            ),
+                            label: Text(
+                              'Play All',
+                              style: TextStyle(color: color, fontSize: 13),
+                            ),
                           ),
                         ],
+                      ],
+                    ),
+                  ),
+                ),
+
+                // Sort controls
+                if (!_isSelectionMode && _manualTracks.length > 1)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+                      child: _buildSortControls(),
+                    ),
+                  ),
+
+                // Track list
+                if (_isLoading)
+                  SliverFillRemaining(
+                    child: Center(
+                      child: CircularProgressIndicator(
+                        color: Theme.of(context).colorScheme.primary,
                       ),
                     ),
-                    PopupMenuItem(
-                      value: 'delete',
-                      child: Row(
+                  )
+                else if (_tracks.isEmpty)
+                  SliverFillRemaining(
+                    child: Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
                         children: [
                           Icon(
-                            Icons.delete_outline_rounded,
-                            color: context.colors.error,
-                            size: 20,
+                            Icons.queue_music_rounded,
+                            color: context.colors.textMuted.withValues(
+                              alpha: 0.4,
+                            ),
+                            size: 48,
                           ),
-                          SizedBox(width: 8),
+                          const SizedBox(height: 16),
                           Text(
-                            'Delete Playlist',
-                            style: TextStyle(color: context.colors.error),
+                            'No tracks in this playlist',
+                            style: TextStyle(
+                              color: context.colors.textSecondary,
+                              fontSize: 15,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          ElevatedButton.icon(
+                            onPressed: _showAddExistingTracksDialog,
+                            icon: const Icon(Icons.add_rounded),
+                            label: const Text('Add Tracks'),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: color,
+                              foregroundColor: context.colors.bgDarkest,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                            ),
                           ),
                         ],
                       ),
                     ),
-                  ],
-                ],
-                onSelected: (value) {
-                  if (value == 'add') _showAddExistingTracksDialog();
-                  if (value == 'import') _importAndAdd();
-                  if (value == 'rename') _showRenamePlaylistDialog();
-                  if (value == 'delete') _showDeletePlaylistDialog();
-                },
+                  )
+                else
+                  SliverPadding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    sliver: SliverReorderableList(
+                      itemCount: _tracks.length,
+                      onReorder: _onReorder,
+                      itemBuilder: (context, index) {
+                        final track = _tracks[index];
+                        final isSelected = _selectedTrackIds.contains(track.id);
+                        return _PlaylistTrackTile(
+                          key: ValueKey(track.id),
+                          track: track,
+                          index: index + 1,
+                          reorderIndex: index,
+                          color: color,
+                          isSelectionMode: _isSelectionMode,
+                          isSelected: isSelected,
+                          onTap: _isSelectionMode
+                              ? () => _toggleTrackSelection(track)
+                              : () => _openTrack(track, index),
+                          onLongPress: _isSelectionMode
+                              ? () => _toggleTrackSelection(track)
+                              : () => _enterSelectionMode(track),
+                          onEdit: () => _editTrackMetadata(track),
+                          onCopyMetadata: () => _copyMetadataFromTrack(track),
+                          onRemove: () => _removeTrack(track),
+                          removeLabel: _playlist.isFavorites
+                              ? 'Remove from favorites'
+                              : 'Remove from playlist',
+                        );
+                      },
+                    ),
+                  ),
+
+                // Bottom spacer (extra room when floating selection bar is visible)
+                SliverToBoxAdapter(
+                  child: SizedBox(height: _isSelectionMode ? 88 : 20),
+                ),
+              ],
+            ),
+            if (_isSelectionMode && _selectedTrackIds.isNotEmpty)
+              _buildSelectionActionBar(),
+          ],
+        ),
+        floatingActionButton: _isSelectionMode
+            ? null
+            : FloatingActionButton(
+                onPressed: _showAddExistingTracksDialog,
+                backgroundColor: color,
+                foregroundColor: context.colors.bgDarkest,
+                child: const Icon(Icons.add_rounded),
+              ),
+      ),
+    );
+  }
+
+  Widget _buildSelectionActionBar() {
+    final count = _selectedTrackIds.length;
+    final removeLabel = _playlist.isFavorites
+        ? 'Remove from favorites ($count)'
+        : 'Remove from playlist ($count)';
+
+    return Positioned(
+      left: 16,
+      right: 16,
+      bottom: 16,
+      child: Center(
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            color: context.colors.bgCard,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: context.colors.surfaceBorder.withValues(alpha: 0.3),
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.4),
+                blurRadius: 20,
+                offset: const Offset(0, 8),
               ),
             ],
-            flexibleSpace: FlexibleSpaceBar(
-              title: Text(
-                _playlist.name,
-                style: const TextStyle(
-                  fontWeight: FontWeight.w600,
-                  fontSize: 18,
-                ),
+          ),
+          child: TextButton.icon(
+            onPressed: _confirmRemoveSelectedTracks,
+            icon: Icon(
+              Icons.playlist_remove_rounded,
+              color: context.colors.error,
+              size: 22,
+            ),
+            label: Text(
+              removeLabel,
+              style: TextStyle(
+                color: context.colors.error,
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
               ),
-              background: Container(
-                decoration: BoxDecoration(color: color.withValues(alpha: 0.15)),
-                child: Center(
-                  child: Icon(
-                    _playlist.isFavorites
-                        ? Icons.star_rounded
-                        : Icons.folder_rounded,
-                    color: color.withValues(alpha: 0.3),
-                    size: 80,
-                  ),
-                ),
+            ),
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
               ),
             ),
           ),
-
-          // Description
-          if (_playlist.description.isNotEmpty)
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
-                child: Text(
-                  _playlist.description,
-                  style: TextStyle(
-                    color: context.colors.textMuted,
-                    fontSize: 13,
-                  ),
-                ),
-              ),
-            ),
-
-          // Track count
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
-              child: Row(
-                children: [
-                  Icon(Icons.music_note_rounded, color: color, size: 16),
-                  const SizedBox(width: 6),
-                  Text(
-                    '${_tracks.length} track${_tracks.length != 1 ? "s" : ""}',
-                    style: TextStyle(
-                      color: context.colors.textSecondary,
-                      fontSize: 13,
-                    ),
-                  ),
-                  const Spacer(),
-                  if (_tracks.isNotEmpty)
-                    TextButton.icon(
-                      onPressed: _playAll,
-                      icon: Icon(
-                        Icons.play_arrow_rounded,
-                        color: color,
-                        size: 18,
-                      ),
-                      label: Text(
-                        'Play All',
-                        style: TextStyle(color: color, fontSize: 13),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ),
-
-          // Sort controls
-          if (_manualTracks.length > 1)
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
-                child: _buildSortControls(),
-              ),
-            ),
-
-          // Track list
-          if (_isLoading)
-            SliverFillRemaining(
-              child: Center(
-                child: CircularProgressIndicator(
-                  color: Theme.of(context).colorScheme.primary,
-                ),
-              ),
-            )
-          else if (_tracks.isEmpty)
-            SliverFillRemaining(
-              child: Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.queue_music_rounded,
-                      color: context.colors.textMuted.withValues(alpha: 0.4),
-                      size: 48,
-                    ),
-                    const SizedBox(height: 16),
-                    Text(
-                      'No tracks in this playlist',
-                      style: TextStyle(
-                        color: context.colors.textSecondary,
-                        fontSize: 15,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    ElevatedButton.icon(
-                      onPressed: _showAddExistingTracksDialog,
-                      icon: const Icon(Icons.add_rounded),
-                      label: const Text('Add Tracks'),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: color,
-                        foregroundColor: context.colors.bgDarkest,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            )
-          else
-            SliverPadding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              sliver: SliverReorderableList(
-                itemCount: _tracks.length,
-                onReorder: _onReorder,
-                itemBuilder: (context, index) {
-                  final track = _tracks[index];
-                  return ReorderableDragStartListener(
-                    key: ValueKey(track.id),
-                    index: index,
-                    child: _PlaylistTrackTile(
-                      track: track,
-                      index: index + 1,
-                      color: color,
-                      onTap: () => _openTrack(track, index),
-                      onEdit: () => _editTrackMetadata(track),
-                      onCopyMetadata: () => _copyMetadataFromTrack(track),
-                      onRemove: () => _removeTrack(track),
-                      removeLabel: _playlist.isFavorites
-                          ? 'Remove from favorites'
-                          : 'Remove from playlist',
-                    ),
-                  );
-                },
-              ),
-            ),
-
-          // Bottom spacer
-          const SliverToBoxAdapter(child: SizedBox(height: 20)),
-        ],
-      ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: _showAddExistingTracksDialog,
-        backgroundColor: color,
-        foregroundColor: context.colors.bgDarkest,
-        child: const Icon(Icons.add_rounded),
+        ),
       ),
     );
   }
@@ -581,6 +816,69 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
   Future<void> _removeTrack(Track track) async {
     await LocalDatabase.removeTrackFromPlaylist(_playlist.id!, track.id!);
     _loadTracks();
+  }
+
+  Future<void> _confirmRemoveSelectedTracks() async {
+    final idsToRemove = List<int>.from(_selectedTrackIds);
+    if (idsToRemove.isEmpty || _playlist.id == null) return;
+    final count = idsToRemove.length;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) {
+        return AlertDialog(
+          backgroundColor: context.colors.bgCard,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
+          title: Text(
+            'Remove $count track${count != 1 ? "s" : ""}?',
+            style: TextStyle(color: context.colors.textPrimary),
+          ),
+          content: Text(
+            _playlist.isFavorites
+                ? 'Remove $count selected track${count != 1 ? "s" : ""} from Favorites?\nTracks will remain in your library.'
+                : 'Remove $count selected track${count != 1 ? "s" : ""} from "${_playlist.name}"?\nTracks will remain in your library.',
+            style: TextStyle(color: context.colors.textSecondary),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: context.colors.error,
+                foregroundColor: context.colors.bgDarkest,
+              ),
+              child: const Text(
+                'Remove',
+                style: TextStyle(fontWeight: FontWeight.w600),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (confirmed != true) return;
+
+    await LocalDatabase.removeTracksFromPlaylist(_playlist.id!, idsToRemove);
+    if (!mounted) return;
+    _exitSelectionMode();
+    await _loadTracks();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          _playlist.isFavorites
+              ? 'Removed $count track${count != 1 ? "s" : ""} from Favorites'
+              : 'Removed $count track${count != 1 ? "s" : ""} from "${_playlist.name}"',
+        ),
+        backgroundColor: context.colors.success,
+      ),
+    );
   }
 
   Future<void> _editTrackMetadata(Track track) async {
@@ -1307,18 +1605,27 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
 class _PlaylistTrackTile extends StatelessWidget {
   final Track track;
   final int index;
+  final int reorderIndex;
   final Color color;
+  final bool isSelectionMode;
+  final bool isSelected;
   final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
   final VoidCallback? onEdit;
   final VoidCallback? onCopyMetadata;
   final VoidCallback? onRemove;
   final String removeLabel;
 
   const _PlaylistTrackTile({
+    super.key,
     required this.track,
     required this.index,
+    required this.reorderIndex,
     required this.color,
+    this.isSelectionMode = false,
+    this.isSelected = false,
     this.onTap,
+    this.onLongPress,
     this.onEdit,
     this.onCopyMetadata,
     this.onRemove,
@@ -1327,34 +1634,75 @@ class _PlaylistTrackTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    final primary = Theme.of(context).colorScheme.primary;
+    final tileColor = isSelected
+        ? Color.alphaBlend(
+            primary.withValues(alpha: 0.12),
+            context.colors.bgDarkest,
+          )
+        : context.colors.bgCard.withValues(alpha: 0.4);
+
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 200),
       margin: const EdgeInsets.only(bottom: 6),
       decoration: BoxDecoration(
-        color: context.colors.bgCard.withValues(alpha: 0.4),
+        color: tileColor,
         borderRadius: BorderRadius.circular(12),
+        border: isSelected
+            ? Border.all(
+                color: primary.withValues(alpha: 0.3),
+                width: 1.5,
+              )
+            : null,
       ),
       child: Material(
         color: Colors.transparent,
         child: InkWell(
           onTap: onTap,
+          onLongPress: onLongPress,
           borderRadius: BorderRadius.circular(12),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             child: Row(
               children: [
-                // Track number
+                // Selection checkbox or track number
                 SizedBox(
                   width: 24,
-                  child: Text(
-                    '$index',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: color.withValues(alpha: 0.7),
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
+                  child: isSelectionMode
+                      ? AnimatedContainer(
+                          duration: const Duration(milliseconds: 200),
+                          width: 24,
+                          height: 24,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: isSelected ? primary : Colors.transparent,
+                            border: Border.all(
+                              color: isSelected
+                                  ? primary
+                                  : context.colors.textMuted.withValues(
+                                      alpha: 0.4,
+                                    ),
+                              width: 2,
+                            ),
+                          ),
+                          child: isSelected
+                              ? const Icon(
+                                  Icons.check_rounded,
+                                  size: 16,
+                                  color: Colors.white,
+                                )
+                              : null,
+                        )
+                      : Text(
+                          '$index',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: color.withValues(alpha: 0.7),
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
                 ),
                 const SizedBox(width: 10),
                 // Album artwork
@@ -1418,51 +1766,59 @@ class _PlaylistTrackTile extends StatelessWidget {
                   ),
                 ),
 
-                // Drag & More logic
-                Icon(
-                  Icons.drag_handle_rounded,
-                  color: context.colors.textDisabled,
-                  size: 20,
-                ),
-                PopupMenuButton<String>(
-                  icon: Icon(
-                    Icons.more_vert_rounded,
-                    color: context.colors.textMuted,
-                    size: 20,
+                // Drag & More controls (hidden during selection mode)
+                if (!isSelectionMode) ...[
+                  ReorderableDragStartListener(
+                    index: reorderIndex,
+                    child: Padding(
+                      padding: const EdgeInsets.all(6),
+                      child: Icon(
+                        Icons.drag_handle_rounded,
+                        color: context.colors.textDisabled,
+                        size: 20,
+                      ),
+                    ),
                   ),
-                  color: context.colors.bgCard,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
+                  PopupMenuButton<String>(
+                    icon: Icon(
+                      Icons.more_vert_rounded,
+                      color: context.colors.textMuted,
+                      size: 20,
+                    ),
+                    color: context.colors.bgCard,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    onSelected: (value) {
+                      if (value == 'edit') onEdit?.call();
+                      if (value == 'copy_meta') onCopyMetadata?.call();
+                      if (value == 'remove') onRemove?.call();
+                    },
+                    itemBuilder: (context) => [
+                      PopupMenuItem(
+                        value: 'edit',
+                        child: Text(
+                          'Edit metadata',
+                          style: TextStyle(color: context.colors.textPrimary),
+                        ),
+                      ),
+                      PopupMenuItem(
+                        value: 'copy_meta',
+                        child: Text(
+                          'Copy metadata from...',
+                          style: TextStyle(color: context.colors.textPrimary),
+                        ),
+                      ),
+                      PopupMenuItem(
+                        value: 'remove',
+                        child: Text(
+                          removeLabel,
+                          style: TextStyle(color: context.colors.warning),
+                        ),
+                      ),
+                    ],
                   ),
-                  onSelected: (value) {
-                    if (value == 'edit') onEdit?.call();
-                    if (value == 'copy_meta') onCopyMetadata?.call();
-                    if (value == 'remove') onRemove?.call();
-                  },
-                  itemBuilder: (context) => [
-                    PopupMenuItem(
-                      value: 'edit',
-                      child: Text(
-                        'Edit metadata',
-                        style: TextStyle(color: context.colors.textPrimary),
-                      ),
-                    ),
-                    PopupMenuItem(
-                      value: 'copy_meta',
-                      child: Text(
-                        'Copy metadata from...',
-                        style: TextStyle(color: context.colors.textPrimary),
-                      ),
-                    ),
-                    PopupMenuItem(
-                      value: 'remove',
-                      child: Text(
-                        removeLabel,
-                        style: TextStyle(color: context.colors.warning),
-                      ),
-                    ),
-                  ],
-                ),
+                ],
               ],
             ),
           ),
