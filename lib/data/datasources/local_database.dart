@@ -469,6 +469,26 @@ class LocalDatabase {
     );
   }
 
+  static Future<void> removeTracksFromPlaylist(
+    int playlistId,
+    Iterable<int> trackIds,
+  ) async {
+    final ids = trackIds.toSet().toList();
+    if (ids.isEmpty) return;
+    final db = await database;
+    await db.transaction((txn) async {
+      final batch = txn.batch();
+      for (final trackId in ids) {
+        batch.delete(
+          'playlist_tracks',
+          where: 'playlistId = ? AND trackId = ?',
+          whereArgs: [playlistId, trackId],
+        );
+      }
+      await batch.commit(noResult: true);
+    });
+  }
+
   /// Persists the sort settings of a playlist. Doesn't touch `updatedAt`, so
   /// changing the view order doesn't reorder the playlist list.
   static Future<void> updatePlaylistSort(

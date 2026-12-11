@@ -120,4 +120,139 @@ void main() {
       expect(find.byIcon(Icons.music_note_rounded), findsNWidgets(2));
     },
   );
+
+  testWidgets(
+    'supports multi-selecting tracks and removing them in bulk while keeping them in library',
+    (tester) async {
+      final now = DateTime(2026, 1, 2);
+      late int t1;
+      late int t2;
+      late int t3;
+      late Playlist bulkPlaylist;
+
+      await tester.runAsync(() async {
+        final bulkPlaylistId = await LocalDatabase.insertPlaylist(
+          Playlist(
+            name: 'Bulk Remove Set',
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+
+        t1 = await LocalDatabase.insertTrack(
+          Track(
+            title: 'Bulk Track A',
+            artist: 'Artist A',
+            filePath: '${tempDir.path}/bulk_a.mp3',
+            duration: const Duration(minutes: 2),
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+        t2 = await LocalDatabase.insertTrack(
+          Track(
+            title: 'Bulk Track B',
+            artist: 'Artist B',
+            filePath: '${tempDir.path}/bulk_b.mp3',
+            duration: const Duration(minutes: 2),
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+        t3 = await LocalDatabase.insertTrack(
+          Track(
+            title: 'Bulk Track C',
+            artist: 'Artist C',
+            filePath: '${tempDir.path}/bulk_c.mp3',
+            duration: const Duration(minutes: 2),
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+
+        await LocalDatabase.addTrackToPlaylist(bulkPlaylistId, t1);
+        await LocalDatabase.addTrackToPlaylist(bulkPlaylistId, t2);
+        await LocalDatabase.addTrackToPlaylist(bulkPlaylistId, t3);
+
+        final playlists = await LocalDatabase.getAllPlaylists();
+        bulkPlaylist = playlists.firstWhere((p) => p.id == bulkPlaylistId);
+      });
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            favoritesProvider.overrideWith((ref) => _FakeFavoritesNotifier()),
+          ],
+          child: MaterialApp(
+            theme: ThemeData.dark(useMaterial3: true),
+            home: PlaylistDetailScreen(playlist: bulkPlaylist),
+          ),
+        ),
+      );
+
+      for (var i = 0; i < 20; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
+        await tester.pump();
+        if (find.text('Bulk Track A').evaluate().isNotEmpty) {
+          break;
+        }
+      }
+      await tester.pumpAndSettle();
+
+      // Enter selection mode via the Select button
+      await tester.tap(find.text('Select'));
+      await tester.pumpAndSettle();
+      expect(find.text('0 selected'), findsOneWidget);
+
+      // Select two tracks
+      await tester.tap(find.text('Bulk Track A'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Bulk Track C'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('2 selected'), findsOneWidget);
+      expect(find.text('Remove from playlist (2)'), findsOneWidget);
+
+      // Tap bulk remove and confirm in dialog
+      await tester.tap(find.text('Remove from playlist (2)'));
+      await tester.pumpAndSettle();
+      expect(find.text('Remove 2 tracks?'), findsOneWidget);
+
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Remove'));
+      await tester.pump();
+      for (var i = 0; i < 30; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
+        await tester.pump();
+        if (find.text('Bulk Track A').evaluate().isEmpty &&
+            find.text('Bulk Track B').evaluate().isNotEmpty) {
+          break;
+        }
+      }
+      await tester.pumpAndSettle();
+
+      // Only Track B should remain in the playlist
+      expect(find.text('Bulk Track A'), findsNothing);
+      expect(find.text('Bulk Track C'), findsNothing);
+      expect(find.text('Bulk Track B'), findsOneWidget);
+
+      // Selection mode exited automatically
+      expect(find.text('2 selected'), findsNothing);
+
+      // Removed tracks must still exist in the library database
+      final allLibraryTracks = await tester.runAsync(
+        () => LocalDatabase.getAllTracks(),
+      );
+      final libraryIds = allLibraryTracks!.map((t) => t.id).toSet();
+      expect(libraryIds.containsAll([t1, t2, t3]), isTrue);
+
+      // And long-press also enters selection mode directly with that track selected
+      await tester.longPress(find.text('Bulk Track B'));
+      await tester.pumpAndSettle();
+      expect(find.text('1 selected'), findsOneWidget);
+    },
+  );
 }
