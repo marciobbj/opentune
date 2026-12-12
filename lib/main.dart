@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:window_manager/window_manager.dart';
 import 'app.dart';
 import 'core/utils/desktop_shutdown_handler.dart';
+import 'core/utils/mpris_service.dart';
 import 'core/utils/single_instance_service.dart';
 
 void main() async {
@@ -75,8 +76,21 @@ void main() async {
       await windowManager.show();
       await windowManager.focus();
     });
+    MprisService? mprisService;
+    if (Platform.isLinux) {
+      mprisService = MprisService()..attach(container);
+    }
+
     await windowManager.setPreventClose(true);
-    windowManager.addListener(DesktopShutdownHandler(container: container));
+    windowManager.addListener(
+      DesktopShutdownHandler(
+        container: container,
+        disposeContainer: () {
+          mprisService?.dispose();
+          container.dispose();
+        },
+      ),
+    );
   }
 
   singleInstanceService.setOnShowRequested(() async {
