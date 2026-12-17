@@ -127,6 +127,40 @@ void main() {
   );
 
   testWidgets(
+    'uses dark ink text and back button over playlist banner in light mode',
+    (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            favoritesProvider.overrideWith((ref) => _FakeFavoritesNotifier()),
+          ],
+          child: MaterialApp(
+            theme: ThemeData.light(useMaterial3: true),
+            home: PlaylistDetailScreen(playlist: seededPlaylist),
+          ),
+        ),
+      );
+
+      for (var i = 0; i < 20; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
+        await tester.pump();
+        if (find.text('Track With Cover').evaluate().isNotEmpty) {
+          break;
+        }
+      }
+      await tester.pumpAndSettle();
+
+      final titleWidget = tester.widget<Text>(find.text('Rehearsal Set').first);
+      expect(titleWidget.style?.color, const Color(0xFF0F172A));
+
+      final backIcon = tester.widget<Icon>(find.byIcon(Icons.arrow_back_rounded));
+      expect(backIcon.color, const Color(0xFF0F172A));
+    },
+  );
+
+  testWidgets(
     'supports multi-selecting tracks and removing them in bulk while keeping them in library',
     (tester) async {
       final now = DateTime(2026, 1, 2);

@@ -118,19 +118,45 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
     0, 0, 0, 1, 0,
   ]);
 
+  Widget _buildBannerIconPill(BuildContext context, IconData icon) {
+    final isDark = context.colors.isDark;
+    return Container(
+      padding: const EdgeInsets.all(6),
+      decoration: BoxDecoration(
+        color: isDark
+            ? const Color(0x8A0A0E17)
+            : context.colors.bgDarkest.withValues(alpha: 0.80),
+        border: Border.all(
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.14)
+              : context.colors.surfaceBorder.withValues(alpha: 0.6),
+          width: 0.6,
+        ),
+        shape: BoxShape.circle,
+      ),
+      child: Icon(
+        icon,
+        color: isDark ? Colors.white : context.colors.textPrimary,
+        size: 20,
+      ),
+    );
+  }
+
   Widget _buildPlaylistBanner(BuildContext context, Color color) {
+    final isDark = context.colors.isDark;
     final hasArt = _bannerArtPaths.isNotEmpty;
     final bgDarkest = context.colors.bgDarkest;
-    final scrimTop = context.colors.isDark
-        ? bgDarkest
-        : const Color(0xFF0D1117);
     final durationLabel = AlbumGroup.formatTotalDuration(_totalDuration);
     final subtitle =
         '${_tracks.length} track${_tracks.length != 1 ? "s" : ""}${durationLabel.isNotEmpty ? " \u00b7 $durationLabel" : ""}';
     final onPlayColor =
         ThemeData.estimateBrightnessForColor(color) == Brightness.dark
         ? Colors.white
-        : const Color(0xFF052E16);
+        : const Color(0xFF0A0E17);
+    final hsl = HSLColor.fromColor(color);
+    final eyebrowColor = isDark
+        ? Color.lerp(color, Colors.white, 0.25)!
+        : hsl.withLightness((hsl.lightness * 0.68).clamp(0.24, 0.40)).toColor();
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -146,12 +172,9 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
         }
         final expandedOpacity = ((t - 0.25) / 0.75).clamp(0.0, 1.0);
         final collapsedOpacity = ((0.35 - t) / 0.35).clamp(0.0, 1.0);
-        final useLightBannerText = hasArt || context.colors.isDark;
-        final titleColor = useLightBannerText
-            ? Colors.white
-            : context.colors.textPrimary;
-        final subColor = useLightBannerText
-            ? Colors.white.withValues(alpha: 0.78)
+        final titleColor = isDark ? Colors.white : context.colors.textPrimary;
+        final subColor = isDark
+            ? Colors.white.withValues(alpha: 0.82)
             : context.colors.textSecondary;
 
         return ClipRect(
@@ -163,7 +186,7 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
               // Full-bleed horizontal strip of distinct album covers (or subtle watermark)
               if (hasArt)
                 Opacity(
-                  opacity: 0.64 * t,
+                  opacity: (isDark ? 0.62 : 0.52) * t,
                   child: ColorFiltered(
                     colorFilter: _bannerArtFilter,
                     child: ImageFiltered(
@@ -191,7 +214,7 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                       _playlist.isFavorites
                           ? Icons.star_rounded
                           : Icons.queue_music_rounded,
-                      color: color.withValues(alpha: 0.16),
+                      color: color.withValues(alpha: isDark ? 0.16 : 0.22),
                       size: 112,
                     ),
                   ),
@@ -207,8 +230,8 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                       colors: [
                         color.withValues(
                           alpha: hasArt
-                              ? (_playlist.isFavorites ? 0.34 : 0.24)
-                              : 0.34,
+                              ? (_playlist.isFavorites ? 0.32 : 0.22)
+                              : (isDark ? 0.34 : 0.22),
                         ),
                         Colors.transparent,
                       ],
@@ -216,7 +239,7 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                   ),
                 ),
               ),
-              // Vertical scrim melting seamlessly into bgDarkest
+              // Vertical scrim melting seamlessly into bgDarkest in both dark & light themes
               Opacity(
                 opacity: t,
                 child: DecoratedBox(
@@ -224,12 +247,22 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                     gradient: LinearGradient(
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
-                      colors: [
-                        scrimTop.withValues(alpha: hasArt ? 0.50 : 0.18),
-                        scrimTop.withValues(alpha: hasArt ? 0.34 : 0.28),
-                        bgDarkest,
-                      ],
-                      stops: const [0.0, 0.42, 1.0],
+                      colors: isDark
+                          ? [
+                              bgDarkest.withValues(alpha: hasArt ? 0.50 : 0.18),
+                              bgDarkest.withValues(alpha: hasArt ? 0.34 : 0.28),
+                              bgDarkest.withValues(alpha: hasArt ? 0.84 : 0.72),
+                              bgDarkest,
+                            ]
+                          : [
+                              bgDarkest.withValues(alpha: hasArt ? 0.36 : 0.10),
+                              bgDarkest.withValues(alpha: hasArt ? 0.16 : 0.18),
+                              bgDarkest.withValues(alpha: hasArt ? 0.86 : 0.76),
+                              bgDarkest,
+                            ],
+                      stops: isDark
+                          ? const [0.0, 0.38, 0.76, 1.0]
+                          : const [0.0, 0.28, 0.68, 1.0],
                     ),
                   ),
                 ),
@@ -251,18 +284,34 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Text(
-                                _playlist.isFavorites
-                                    ? 'FAVORITES'
-                                    : 'PLAYLIST',
-                                style: TextStyle(
-                                  color: color,
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: 1.1,
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: isDark
+                                      ? const Color(0x8C0A0E17)
+                                      : bgDarkest.withValues(alpha: 0.78),
+                                  borderRadius: BorderRadius.circular(999),
+                                  border: Border.all(
+                                    color: eyebrowColor.withValues(alpha: 0.35),
+                                    width: 0.6,
+                                  ),
+                                ),
+                                child: Text(
+                                  _playlist.isFavorites
+                                      ? 'FAVORITES'
+                                      : 'PLAYLIST',
+                                  style: TextStyle(
+                                    color: eyebrowColor,
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: 1.0,
+                                  ),
                                 ),
                               ),
-                              const SizedBox(height: 2),
+                              const SizedBox(height: 5),
                               Text(
                                 _playlist.name,
                                 maxLines: 1,
@@ -272,9 +321,18 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                                   fontSize: 26,
                                   fontWeight: FontWeight.w700,
                                   height: 1.1,
+                                  shadows: isDark && hasArt
+                                      ? const [
+                                          Shadow(
+                                            color: Color(0x80000000),
+                                            blurRadius: 8,
+                                            offset: Offset(0, 1),
+                                          ),
+                                        ]
+                                      : null,
                                 ),
                               ),
-                              const SizedBox(height: 4),
+                              const SizedBox(height: 3),
                               Text(
                                 subtitle,
                                 maxLines: 1,
@@ -282,6 +340,7 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                                 style: TextStyle(
                                   color: subColor,
                                   fontSize: 12,
+                                  fontWeight: FontWeight.w500,
                                 ),
                               ),
                             ],
@@ -529,40 +588,16 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                           Navigator.pop(context);
                         }
                       },
-                      icon: Container(
-                        padding: const EdgeInsets.all(6),
-                        decoration: BoxDecoration(
-                          color: const Color(0x8A0A0E17),
-                          border: Border.all(
-                            color: Colors.white.withValues(alpha: 0.14),
-                            width: 0.5,
-                          ),
-                          shape: BoxShape.circle,
-                        ),
-                        child: const Icon(
-                          Icons.arrow_back_rounded,
-                          color: Colors.white,
-                          size: 20,
-                        ),
+                      icon: _buildBannerIconPill(
+                        context,
+                        Icons.arrow_back_rounded,
                       ),
                     ),
                     actions: [
                       PopupMenuButton<String>(
-                        icon: Container(
-                          padding: const EdgeInsets.all(6),
-                          decoration: BoxDecoration(
-                            color: const Color(0x8A0A0E17),
-                            border: Border.all(
-                              color: Colors.white.withValues(alpha: 0.14),
-                              width: 0.5,
-                            ),
-                            shape: BoxShape.circle,
-                          ),
-                          child: const Icon(
-                            Icons.more_vert_rounded,
-                            color: Colors.white,
-                            size: 20,
-                          ),
+                        icon: _buildBannerIconPill(
+                          context,
+                          Icons.more_vert_rounded,
                         ),
                         color: context.colors.bgCard,
                         itemBuilder: (ctx) => <PopupMenuEntry<String>>[
@@ -712,7 +747,9 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                               onPressed: _enterSelectionMode,
                               style: TextButton.styleFrom(
                                 backgroundColor: context.colors.bgCard
-                                    .withValues(alpha: 0.55),
+                                    .withValues(
+                                      alpha: context.colors.isDark ? 0.55 : 0.9,
+                                    ),
                                 foregroundColor: context.colors.textSecondary,
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 12,
@@ -724,8 +761,12 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                                   borderRadius: BorderRadius.circular(999),
                                   side: BorderSide(
                                     color: context.colors.surfaceBorder
-                                        .withValues(alpha: 0.3),
-                                    width: 0.5,
+                                        .withValues(
+                                          alpha: context.colors.isDark
+                                              ? 0.3
+                                              : 0.7,
+                                        ),
+                                    width: 0.6,
                                   ),
                                 ),
                               ),
