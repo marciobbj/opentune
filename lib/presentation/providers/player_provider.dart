@@ -291,6 +291,55 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
     }
   }
 
+  /// Runs [action] while releasing the audio file handle if [track] is
+  /// currently loaded in the player (important on Windows where an open media
+  /// handle blocks replacing the file in place), then reloads it at the same
+  /// position and playback state.
+  Future<T> runWithTrackReleased<T>(
+    Track track,
+    Future<T> Function() action, {
+    Track Function()? getUpdatedTrack,
+  }) async {
+    final current = state.currentTrack;
+    final isCurrent =
+        current != null &&
+        ((track.id != null && current.id == track.id) ||
+            current.filePath == track.filePath);
+    if (!isCurrent) {
+      return await action();
+    }
+
+    final wasPlaying = state.isPlaying;
+    final prevPosition = state.position;
+    final prevWaveform = state.waveformData;
+
+    try {
+      await _player.stop();
+    } catch (_) {}
+    await _releaseActiveBookmark();
+
+    try {
+      return await action();
+    } finally {
+      final trackToReload = getUpdatedTrack?.call() ?? state.currentTrack ?? track;
+      try {
+        await loadTrack(trackToReload, startFromBeginning: true);
+        if (prevWaveform != null && state.waveformData == null) {
+          state = state.copyWith(waveformData: prevWaveform);
+        }
+        if (prevPosition > Duration.zero) {
+          await seek(prevPosition);
+        }
+        if (wasPlaying) {
+          await play();
+        }
+      } catch (_) {
+        // Leave state updated even if reload fails.
+        updateCurrentTrackMetadata(trackToReload);
+      }
+    }
+  }
+
   Future<void> loadTrack(Track track, {bool startFromBeginning = false}) async {
     final loadId = ++_loadGeneration;
     _persistTimer?.cancel();
