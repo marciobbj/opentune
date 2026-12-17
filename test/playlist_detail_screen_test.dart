@@ -11,6 +11,7 @@ import 'package:opentune/domain/entities/playlist.dart';
 import 'package:opentune/domain/entities/track.dart';
 import 'package:opentune/presentation/providers/favorites_provider.dart';
 import 'package:opentune/presentation/screens/library/playlist_detail_screen.dart';
+import 'package:opentune/presentation/shared/playlist_art_mosaic.dart';
 
 // Valid 1x1 transparent PNG
 final _tinyPngBytes = base64Decode(
@@ -113,11 +114,15 @@ void main() {
       expect(find.text('Track With Cover'), findsOneWidget);
       expect(find.text('Track Without Cover'), findsOneWidget);
 
-      // Track with album art renders an Image widget
-      expect(find.byType(Image), findsOneWidget);
+      // Track with album art renders an Image widget (plus one inside the full-bleed banner)
+      expect(find.byType(PlaylistArtMosaic), findsOneWidget);
+      expect(find.byType(Image), findsNWidgets(2));
       // Track without album art renders the fallback music note icon inside the tile
-      // (in addition to the track count header icon)
-      expect(find.byIcon(Icons.music_note_rounded), findsNWidgets(2));
+      expect(find.byIcon(Icons.music_note_rounded), findsOneWidget);
+      // Banner shows eyebrow label, track count, and formatted total duration
+      expect(find.text('PLAYLIST'), findsOneWidget);
+      expect(find.text('2 tracks \u00b7 7m'), findsOneWidget);
+      expect(find.byIcon(Icons.folder_rounded), findsNothing);
     },
   );
 
