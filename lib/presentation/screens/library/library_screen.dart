@@ -17,6 +17,7 @@ import '../../providers/player_provider.dart';
 import '../../providers/navigation_provider.dart';
 import '../../providers/favorites_provider.dart';
 import '../../shared/metadata_actions.dart';
+import '../../shared/playlist_art_mosaic.dart';
 import 'album_detail_screen.dart';
 import 'playlist_detail_screen.dart';
 import 'widgets/library_track_tile.dart';
@@ -2687,66 +2688,6 @@ class _PlaylistCard extends StatelessWidget {
     this.onOptionsTap,
   });
 
-  Widget _buildArtImage(String path) {
-    return Image.file(
-      File(path),
-      fit: BoxFit.cover,
-      cacheWidth: 120,
-      cacheHeight: 120,
-      filterQuality: FilterQuality.low,
-      errorBuilder: (_, _, _) => const SizedBox.shrink(),
-    );
-  }
-
-  Widget _buildArtMosaic(BuildContext context, List<String> paths) {
-    final gapColor = context.colors.bgDarkest;
-
-    if (paths.length == 1) {
-      return _buildArtImage(paths.first);
-    }
-    if (paths.length == 2 || paths.length == 3) {
-      return ColoredBox(
-        color: gapColor,
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Expanded(child: _buildArtImage(paths[0])),
-            const SizedBox(width: 1.5),
-            Expanded(child: _buildArtImage(paths[1])),
-          ],
-        ),
-      );
-    }
-    return ColoredBox(
-      color: gapColor,
-      child: Column(
-        children: [
-          Expanded(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(child: _buildArtImage(paths[0])),
-                const SizedBox(width: 1.5),
-                Expanded(child: _buildArtImage(paths[1])),
-              ],
-            ),
-          ),
-          const SizedBox(height: 1.5),
-          Expanded(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(child: _buildArtImage(paths[2])),
-                const SizedBox(width: 1.5),
-                Expanded(child: _buildArtImage(paths[3])),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _buildThumbnail(BuildContext context, Color color) {
     if (playlist.isFavorites) {
       return Container(
@@ -2766,7 +2707,11 @@ class _PlaylistCard extends StatelessWidget {
         child: SizedBox(
           width: 56,
           height: 56,
-          child: _buildArtMosaic(context, albumArtPaths),
+          child: PlaylistArtMosaic(
+            paths: albumArtPaths,
+            cacheSize: 120,
+            filterQuality: FilterQuality.low,
+          ),
         ),
       );
     }

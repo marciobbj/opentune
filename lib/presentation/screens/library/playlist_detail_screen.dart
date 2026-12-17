@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:math';
+import 'dart:ui' as ui;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -7,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/bookmark_service.dart';
 import '../../../data/datasources/local_database.dart';
+import '../../../domain/entities/album_group.dart';
 import '../../../domain/entities/playlist.dart';
 import '../../../domain/entities/playlist_sort.dart';
 import '../../../domain/entities/track.dart';
@@ -15,6 +17,7 @@ import '../../providers/navigation_provider.dart';
 import '../../providers/favorites_provider.dart';
 
 import '../../shared/metadata_actions.dart';
+import '../../shared/playlist_art_mosaic.dart';
 
 class PlaylistDetailScreen extends ConsumerStatefulWidget {
   final Playlist playlist;
@@ -42,6 +45,8 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
 
   /// trackId -> rank of when it was added to this playlist.
   Map<int, int> _addedRanks = {};
+  List<String> _bannerArtPaths = const [];
+  Duration _totalDuration = Duration.zero;
   bool _isLoading = true;
   bool _isSelectionMode = false;
   final Set<int> _selectedTrackIds = {};
@@ -77,10 +82,20 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
     final addedRanks = _playlist.id != null
         ? await LocalDatabase.getPlaylistAddedRanks(_playlist.id!)
         : <int, int>{};
+    final bannerArtPaths = AlbumGroup.collectDistinctAlbumArtPaths(
+      tracks,
+      maxCount: 4,
+    );
+    final totalDuration = tracks.fold<Duration>(
+      Duration.zero,
+      (acc, t) => acc + t.duration,
+    );
     if (mounted) {
       setState(() {
         _manualTracks = tracks;
         _addedRanks = addedRanks;
+        _bannerArtPaths = bannerArtPaths;
+        _totalDuration = totalDuration;
         _tracks = _sorted();
         final validIds = _tracks.map((t) => t.id).whereType<int>().toSet();
         _selectedTrackIds.retainAll(validIds);
@@ -94,6 +109,301 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
         await ref.read(favoritesProvider.notifier).refresh();
       }
     }
+  }
+
+  static const ColorFilter _bannerArtFilter = ColorFilter.matrix(<double>[
+    1.248, -0.180, -0.018, 0, -6.375,
+    -0.054, 1.122, -0.018, 0, -6.375,
+    -0.054, -0.180, 1.284, 0, -6.375,
+    0, 0, 0, 1, 0,
+  ]);
+
+  Widget _buildBannerIconPill(BuildContext context, IconData icon) {
+    final isDark = context.colors.isDark;
+    return Container(
+      padding: const EdgeInsets.all(6),
+      decoration: BoxDecoration(
+        color: isDark
+            ? const Color(0x8A0A0E17)
+            : context.colors.bgDarkest.withValues(alpha: 0.80),
+        border: Border.all(
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.14)
+              : context.colors.surfaceBorder.withValues(alpha: 0.6),
+          width: 0.6,
+        ),
+        shape: BoxShape.circle,
+      ),
+      child: Icon(
+        icon,
+        color: isDark ? Colors.white : context.colors.textPrimary,
+        size: 20,
+      ),
+    );
+  }
+
+  Widget _buildPlaylistBanner(BuildContext context, Color color) {
+    final isDark = context.colors.isDark;
+    final hasArt = _bannerArtPaths.isNotEmpty;
+    final bgDarkest = context.colors.bgDarkest;
+    final durationLabel = AlbumGroup.formatTotalDuration(_totalDuration);
+    final subtitle =
+        '${_tracks.length} track${_tracks.length != 1 ? "s" : ""}${durationLabel.isNotEmpty ? " \u00b7 $durationLabel" : ""}';
+    final onPlayColor =
+        ThemeData.estimateBrightnessForColor(color) == Brightness.dark
+        ? Colors.white
+        : const Color(0xFF0A0E17);
+    final hsl = HSLColor.fromColor(color);
+    final eyebrowColor = isDark
+        ? Color.lerp(color, Colors.white, 0.25)!
+        : hsl.withLightness((hsl.lightness * 0.68).clamp(0.24, 0.40)).toColor();
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final settings = context
+            .dependOnInheritedWidgetOfExactType<FlexibleSpaceBarSettings>();
+        final double t;
+        if (settings != null && settings.maxExtent > settings.minExtent) {
+          t = ((settings.currentExtent - settings.minExtent) /
+                  (settings.maxExtent - settings.minExtent))
+              .clamp(0.0, 1.0);
+        } else {
+          t = 1.0;
+        }
+        final expandedOpacity = ((t - 0.25) / 0.75).clamp(0.0, 1.0);
+        final collapsedOpacity = ((0.35 - t) / 0.35).clamp(0.0, 1.0);
+        final titleColor = isDark ? Colors.white : context.colors.textPrimary;
+        final subColor = isDark
+            ? Colors.white.withValues(alpha: 0.82)
+            : context.colors.textSecondary;
+
+        return ClipRect(
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              // Base color
+              ColoredBox(color: context.colors.bgDark),
+              // Full-bleed horizontal strip of distinct album covers (or subtle watermark)
+              if (hasArt)
+                Opacity(
+                  opacity: (isDark ? 0.62 : 0.52) * t,
+                  child: ColorFiltered(
+                    colorFilter: _bannerArtFilter,
+                    child: ImageFiltered(
+                      imageFilter: ui.ImageFilter.blur(
+                        sigmaX: 2.6,
+                        sigmaY: 2.6,
+                        tileMode: ui.TileMode.clamp,
+                      ),
+                      child: PlaylistArtMosaic(
+                        paths: _bannerArtPaths,
+                        horizontalStrip: true,
+                        gap: 0,
+                        cacheSize: 400,
+                        filterQuality: FilterQuality.medium,
+                      ),
+                    ),
+                  ),
+                )
+              else
+                Opacity(
+                  opacity: t,
+                  child: Align(
+                    alignment: const Alignment(0.82, -0.15),
+                    child: Icon(
+                      _playlist.isFavorites
+                          ? Icons.star_rounded
+                          : Icons.queue_music_rounded,
+                      color: color.withValues(alpha: isDark ? 0.16 : 0.22),
+                      size: 112,
+                    ),
+                  ),
+                ),
+              // Playlist color ambient tint
+              Opacity(
+                opacity: t,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: RadialGradient(
+                      center: const Alignment(-0.55, -0.75),
+                      radius: 1.15,
+                      colors: [
+                        color.withValues(
+                          alpha: hasArt
+                              ? (_playlist.isFavorites ? 0.32 : 0.22)
+                              : (isDark ? 0.34 : 0.22),
+                        ),
+                        Colors.transparent,
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              // Vertical scrim melting seamlessly into bgDarkest in both dark & light themes
+              Opacity(
+                opacity: t,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: isDark
+                          ? [
+                              bgDarkest.withValues(alpha: hasArt ? 0.50 : 0.18),
+                              bgDarkest.withValues(alpha: hasArt ? 0.34 : 0.28),
+                              bgDarkest.withValues(alpha: hasArt ? 0.84 : 0.72),
+                              bgDarkest,
+                            ]
+                          : [
+                              bgDarkest.withValues(alpha: hasArt ? 0.36 : 0.10),
+                              bgDarkest.withValues(alpha: hasArt ? 0.16 : 0.18),
+                              bgDarkest.withValues(alpha: hasArt ? 0.86 : 0.76),
+                              bgDarkest,
+                            ],
+                      stops: isDark
+                          ? const [0.0, 0.38, 0.76, 1.0]
+                          : const [0.0, 0.28, 0.68, 1.0],
+                    ),
+                  ),
+                ),
+              ),
+              // Expanded bottom metadata + Play All pill
+              Positioned(
+                left: 20,
+                right: 20,
+                bottom: 14,
+                child: IgnorePointer(
+                  ignoring: t < 0.35,
+                  child: Opacity(
+                    opacity: expandedOpacity,
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: isDark
+                                      ? const Color(0x8C0A0E17)
+                                      : bgDarkest.withValues(alpha: 0.78),
+                                  borderRadius: BorderRadius.circular(999),
+                                  border: Border.all(
+                                    color: eyebrowColor.withValues(alpha: 0.35),
+                                    width: 0.6,
+                                  ),
+                                ),
+                                child: Text(
+                                  _playlist.isFavorites
+                                      ? 'FAVORITES'
+                                      : 'PLAYLIST',
+                                  style: TextStyle(
+                                    color: eyebrowColor,
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: 1.0,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 5),
+                              Text(
+                                _playlist.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: titleColor,
+                                  fontSize: 26,
+                                  fontWeight: FontWeight.w700,
+                                  height: 1.1,
+                                  shadows: isDark && hasArt
+                                      ? const [
+                                          Shadow(
+                                            color: Color(0x80000000),
+                                            blurRadius: 8,
+                                            offset: Offset(0, 1),
+                                          ),
+                                        ]
+                                      : null,
+                                ),
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                subtitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: subColor,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (_tracks.isNotEmpty) ...[
+                          const SizedBox(width: 12),
+                          FilledButton.icon(
+                            onPressed: _playAll,
+                            style: FilledButton.styleFrom(
+                              backgroundColor: color,
+                              foregroundColor: onPlayColor,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 10,
+                              ),
+                              shape: const StadiumBorder(),
+                              textStyle: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            icon: const Icon(
+                              Icons.play_arrow_rounded,
+                              size: 18,
+                            ),
+                            label: const Text('Play All'),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              // Collapsed pinned title
+              if (collapsedOpacity > 0)
+                Positioned(
+                  left: 56,
+                  right: 56,
+                  bottom: 0,
+                  height: kToolbarHeight,
+                  child: Opacity(
+                    opacity: collapsedOpacity,
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        _playlist.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: context.colors.textPrimary,
+                          fontSize: 17,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
   }
 
   void _enterSelectionMode([Track? initialTrack]) {
@@ -265,10 +575,11 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                   )
                 else
                   SliverAppBar(
-                    expandedHeight: 180,
+                    expandedHeight: 196,
                     pinned: true,
                     primary: widget.onBack == null,
                     backgroundColor: context.colors.bgDark,
+                    surfaceTintColor: Colors.transparent,
                     leading: IconButton(
                       onPressed: () {
                         if (widget.onBack != null) {
@@ -277,26 +588,16 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                           Navigator.pop(context);
                         }
                       },
-                      icon: Container(
-                        padding: const EdgeInsets.all(6),
-                        decoration: BoxDecoration(
-                          color: context.colors.bgDarkest.withValues(
-                            alpha: 0.5,
-                          ),
-                          shape: BoxShape.circle,
-                        ),
-                        child: Icon(
-                          Icons.arrow_back_rounded,
-                          color: context.colors.textPrimary,
-                          size: 20,
-                        ),
+                      icon: _buildBannerIconPill(
+                        context,
+                        Icons.arrow_back_rounded,
                       ),
                     ),
                     actions: [
                       PopupMenuButton<String>(
-                        icon: Icon(
+                        icon: _buildBannerIconPill(
+                          context,
                           Icons.more_vert_rounded,
-                          color: context.colors.textPrimary,
                         ),
                         color: context.colors.bgCard,
                         itemBuilder: (ctx) => <PopupMenuEntry<String>>[
@@ -409,36 +710,14 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                         },
                       ),
                     ],
-                    flexibleSpace: FlexibleSpaceBar(
-                      title: Text(
-                        _playlist.name,
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w600,
-                          fontSize: 18,
-                        ),
-                      ),
-                      background: Container(
-                        decoration: BoxDecoration(
-                          color: color.withValues(alpha: 0.15),
-                        ),
-                        child: Center(
-                          child: Icon(
-                            _playlist.isFavorites
-                                ? Icons.star_rounded
-                                : Icons.folder_rounded,
-                            color: color.withValues(alpha: 0.3),
-                            size: 80,
-                          ),
-                        ),
-                      ),
-                    ),
+                    flexibleSpace: _buildPlaylistBanner(context, color),
                   ),
 
                 // Description
                 if (!_isSelectionMode && _playlist.description.isNotEmpty)
                   SliverToBoxAdapter(
                     child: Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+                      padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
                       child: Text(
                         _playlist.description,
                         style: TextStyle(
@@ -449,63 +728,63 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                     ),
                   ),
 
-                // Track count
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
-                    child: Row(
-                      children: [
-                        Icon(Icons.music_note_rounded, color: color, size: 16),
-                        const SizedBox(width: 6),
-                        Text(
-                          '${_tracks.length} track${_tracks.length != 1 ? "s" : ""}',
-                          style: TextStyle(
-                            color: context.colors.textSecondary,
-                            fontSize: 13,
-                          ),
-                        ),
-                        const Spacer(),
-                        if (_tracks.isNotEmpty && !_isSelectionMode) ...[
-                          TextButton.icon(
-                            onPressed: _enterSelectionMode,
-                            icon: Icon(
-                              Icons.checklist_rounded,
-                              color: context.colors.textSecondary,
-                              size: 18,
-                            ),
-                            label: Text(
-                              'Select',
-                              style: TextStyle(
-                                color: context.colors.textSecondary,
-                                fontSize: 13,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          TextButton.icon(
-                            onPressed: _playAll,
-                            icon: Icon(
-                              Icons.play_arrow_rounded,
-                              color: color,
-                              size: 18,
-                            ),
-                            label: Text(
-                              'Play All',
-                              style: TextStyle(color: color, fontSize: 13),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
-
-                // Sort controls
-                if (!_isSelectionMode && _manualTracks.length > 1)
+                // Compact sort controls + Select action
+                if (!_isSelectionMode &&
+                    (_manualTracks.length > 1 || _tracks.isNotEmpty))
                   SliverToBoxAdapter(
                     child: Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
-                      child: _buildSortControls(),
+                      padding: const EdgeInsets.fromLTRB(20, 4, 16, 10),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: _manualTracks.length > 1
+                                ? _buildSortControls()
+                                : const SizedBox.shrink(),
+                          ),
+                          if (_tracks.isNotEmpty) ...[
+                            const SizedBox(width: 8),
+                            TextButton.icon(
+                              onPressed: _enterSelectionMode,
+                              style: TextButton.styleFrom(
+                                backgroundColor: context.colors.bgCard
+                                    .withValues(
+                                      alpha: context.colors.isDark ? 0.55 : 0.9,
+                                    ),
+                                foregroundColor: context.colors.textSecondary,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 6,
+                                ),
+                                minimumSize: Size.zero,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(999),
+                                  side: BorderSide(
+                                    color: context.colors.surfaceBorder
+                                        .withValues(
+                                          alpha: context.colors.isDark
+                                              ? 0.3
+                                              : 0.7,
+                                        ),
+                                    width: 0.6,
+                                  ),
+                                ),
+                              ),
+                              icon: const Icon(
+                                Icons.checklist_rounded,
+                                size: 16,
+                              ),
+                              label: const Text(
+                                'Select',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
                     ),
                   ),
 

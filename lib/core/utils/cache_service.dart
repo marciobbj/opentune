@@ -4,6 +4,8 @@ import 'package:flutter/painting.dart';
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 
+import 'album_art_cache.dart';
+
 /// Centralizes cache management for the application.
 ///
 /// Currently covers:
@@ -19,6 +21,7 @@ class CacheService {
   static Future<int> getCacheSize() async {
     int total = 0;
     total += await _directorySize(await _waveformCacheDir());
+    total += await _directorySize(await _albumArtHdCacheDir());
     return total;
   }
 
@@ -30,8 +33,10 @@ class CacheService {
   static Future<int> clearAll() async {
     int freed = 0;
 
-    // 1. Waveform files on disk.
+    // 1. Waveform and high-res album art cache files on disk.
     freed += await _clearDirectory(await _waveformCacheDir());
+    freed += await _clearDirectory(await _albumArtHdCacheDir());
+    AlbumArtCache.clearSessionCache();
 
     // 2. Flutter's in-memory image cache (album art shown behind the player,
     //    library thumbnails, etc.). This only frees RAM — the original
@@ -47,6 +52,11 @@ class CacheService {
   static Future<Directory> _waveformCacheDir() async {
     final tmpDir = await getTemporaryDirectory();
     return Directory(path.join(tmpDir.path, 'waveform_cache'));
+  }
+
+  static Future<Directory> _albumArtHdCacheDir() async {
+    final tmpDir = await getTemporaryDirectory();
+    return Directory(path.join(tmpDir.path, AlbumArtCache.cacheDirName));
   }
 
   // ── Helpers ─────────────────────────────────────────────────────────────────

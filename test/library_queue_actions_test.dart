@@ -234,4 +234,39 @@ void main() {
     expect(find.text('Bohemian Rhapsody'), findsNWidgets(2));
     expect(find.text('2 tracks'), findsOneWidget);
   });
+
+  testWidgets('QueuePanel keeps title on a single line at narrow width (200px)', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.dark(useMaterial3: true),
+        home: Scaffold(
+          body: SizedBox(
+            width: 200,
+            height: 600,
+            child: QueuePanel(
+              queue: List.filled(18, seededTrack),
+              currentIndex: 0,
+              isShuffled: true,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final titleFinder = find.text('Queue');
+    final subtitleFinder = find.text('18 tracks · Shuffled');
+    expect(titleFinder, findsOneWidget);
+    expect(subtitleFinder, findsOneWidget);
+
+    // At 200px compact mode puts actions on a second row so title stays single-line
+    expect(tester.getSize(titleFinder).height, lessThan(28));
+    expect(tester.getSize(subtitleFinder).height, lessThan(20));
+
+    final titleY = tester.getCenter(titleFinder).dy;
+    final shuffleY = tester.getCenter(find.byIcon(Icons.shuffle_rounded)).dy;
+    expect(shuffleY, greaterThan(titleY));
+  });
 }
