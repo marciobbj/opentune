@@ -113,85 +113,171 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     return source.where((t) => _selectedTrackIds.contains(t.id)).toList();
   }
 
-  List<Track> get _filteredTracks {
-    var tracks = List<Track>.from(_allTracks);
+  // Self-validating caches so build() never re-sorts/re-groups 1000+ tracks
+  // on unrelated state changes (e.g. scroll-to-top toggle, favorites, hover).
+  List<Track>? _cachedFilteredTracks;
+  List<Track>? _filteredTracksSource;
+  String? _filteredTracksQuery;
+  TrackSortField? _filteredTracksSortField;
+  bool? _filteredTracksSortAsc;
 
-    // Filter by search query
-    if (_searchQuery.isNotEmpty) {
-      final q = _searchQuery.toLowerCase();
-      tracks = tracks
-          .where(
-            (t) =>
-                t.title.toLowerCase().contains(q) ||
-                t.artist.toLowerCase().contains(q) ||
-                t.album.toLowerCase().contains(q),
-          )
-          .toList();
+  List<AlbumGroup>? _cachedAllAlbums;
+  List<Track>? _allAlbumsSource;
+  AlbumSortField? _allAlbumsSortField;
+  bool? _allAlbumsSortAsc;
+
+  List<AlbumGroup>? _cachedFilteredAlbums;
+  List<Track>? _filteredAlbumsSource;
+  AlbumSortField? _filteredAlbumsSortField;
+  bool? _filteredAlbumsSortAsc;
+
+  List<Playlist>? _cachedFilteredPlaylists;
+  List<Playlist>? _filteredPlaylistsSource;
+  String? _filteredPlaylistsQuery;
+  PlaylistListSortField? _filteredPlaylistsSortField;
+  bool? _filteredPlaylistsSortAsc;
+
+  List<Track> get _filteredTracks {
+    if (_cachedFilteredTracks != null &&
+        identical(_filteredTracksSource, _allTracks) &&
+        _filteredTracksQuery == _searchQuery &&
+        _filteredTracksSortField == _sortField &&
+        _filteredTracksSortAsc == _sortAscending) {
+      return _cachedFilteredTracks!;
     }
 
-    // Sort
-    tracks.sort((a, b) {
-      int cmp;
-      switch (_sortField) {
-        case TrackSortField.title:
-          cmp = a.title.toLowerCase().compareTo(b.title.toLowerCase());
-        case TrackSortField.artist:
-          cmp = a.artist.toLowerCase().compareTo(b.artist.toLowerCase());
-        case TrackSortField.album:
-          cmp = a.album.toLowerCase().compareTo(b.album.toLowerCase());
-        case TrackSortField.dateAdded:
-          cmp = a.createdAt.compareTo(b.createdAt);
-      }
-      return _sortAscending ? cmp : -cmp;
-    });
+    Iterable<Track> source = _allTracks;
+    if (_searchQuery.isNotEmpty) {
+      final q = _searchQuery.toLowerCase();
+      source = _allTracks.where(
+        (t) =>
+            t.title.toLowerCase().contains(q) ||
+            t.artist.toLowerCase().contains(q) ||
+            t.album.toLowerCase().contains(q),
+      );
+    }
 
+    final List<Track> tracks;
+    if (_sortField == TrackSortField.dateAdded) {
+      tracks = source.toList();
+      tracks.sort((a, b) {
+        final cmp = a.createdAt.compareTo(b.createdAt);
+        return _sortAscending ? cmp : -cmp;
+      });
+    } else {
+      // Precompute lowercase sort key once per track instead of O(N log N) times.
+      final keyed = source.map((t) {
+        final key = switch (_sortField) {
+          TrackSortField.title => t.title.toLowerCase(),
+          TrackSortField.artist => t.artist.toLowerCase(),
+          TrackSortField.album => t.album.toLowerCase(),
+          TrackSortField.dateAdded => '',
+        };
+        return (track: t, key: key);
+      }).toList();
+      keyed.sort((a, b) {
+        final cmp = a.key.compareTo(b.key);
+        return _sortAscending ? cmp : -cmp;
+      });
+      tracks = keyed.map((e) => e.track).toList(growable: false);
+    }
+
+    _cachedFilteredTracks = tracks;
+    _filteredTracksSource = _allTracks;
+    _filteredTracksQuery = _searchQuery;
+    _filteredTracksSortField = _sortField;
+    _filteredTracksSortAsc = _sortAscending;
     return tracks;
   }
 
-  List<AlbumGroup> get _allAlbums => AlbumGroup.groupTracks(
-    _allTracks,
-    sortField: _albumSortField,
-    ascending: _albumSortAscending,
-  );
+  List<AlbumGroup> get _allAlbums {
+    if (_cachedAllAlbums != null &&
+        identical(_allAlbumsSource, _allTracks) &&
+        _allAlbumsSortField == _albumSortField &&
+        _allAlbumsSortAsc == _albumSortAscending) {
+      return _cachedAllAlbums!;
+    }
+    final albums = AlbumGroup.groupTracks(
+      _allTracks,
+      sortField: _albumSortField,
+      ascending: _albumSortAscending,
+    );
+    _cachedAllAlbums = albums;
+    _allAlbumsSource = _allTracks;
+    _allAlbumsSortField = _albumSortField;
+    _allAlbumsSortAsc = _albumSortAscending;
+    return albums;
+  }
+
+  List<AlbumGroup> _filteredAlbumsFor(List<Track> filteredTracks) {
+    if (_searchQuery.isEmpty) return _allAlbums;
+    if (_cachedFilteredAlbums != null &&
+        identical(_filteredAlbumsSource, filteredTracks) &&
+        _filteredAlbumsSortField == _albumSortField &&
+        _filteredAlbumsSortAsc == _albumSortAscending) {
+      return _cachedFilteredAlbums!;
+    }
+    final albums = AlbumGroup.groupTracks(
+      filteredTracks,
+      sortField: _albumSortField,
+      ascending: _albumSortAscending,
+    );
+    _cachedFilteredAlbums = albums;
+    _filteredAlbumsSource = filteredTracks;
+    _filteredAlbumsSortField = _albumSortField;
+    _filteredAlbumsSortAsc = _albumSortAscending;
+    return albums;
+  }
 
   List<Playlist> get _filteredPlaylists {
-    var list = List<Playlist>.from(_playlists);
-    if (_searchQuery.isNotEmpty) {
-      final q = _searchQuery.toLowerCase();
-      list = list
-          .where(
-            (p) =>
-                p.name.toLowerCase().contains(q) ||
-                p.description.toLowerCase().contains(q),
-          )
-          .toList();
+    if (_cachedFilteredPlaylists != null &&
+        identical(_filteredPlaylistsSource, _playlists) &&
+        _filteredPlaylistsQuery == _searchQuery &&
+        _filteredPlaylistsSortField == _playlistSortField &&
+        _filteredPlaylistsSortAsc == _playlistSortAscending) {
+      return _cachedFilteredPlaylists!;
     }
 
-    list.sort((a, b) {
+    Iterable<Playlist> source = _playlists;
+    if (_searchQuery.isNotEmpty) {
+      final q = _searchQuery.toLowerCase();
+      source = _playlists.where(
+        (p) =>
+            p.name.toLowerCase().contains(q) ||
+            p.description.toLowerCase().contains(q),
+      );
+    }
+
+    final keyed = source
+        .map((p) => (playlist: p, lowerName: p.name.toLowerCase()))
+        .toList();
+    keyed.sort((a, b) {
       // Keep Favorites pinned at the top of the playlists list
-      if (a.isFavorites != b.isFavorites) {
-        return a.isFavorites ? -1 : 1;
+      if (a.playlist.isFavorites != b.playlist.isFavorites) {
+        return a.playlist.isFavorites ? -1 : 1;
       }
 
       int cmp;
       switch (_playlistSortField) {
         case PlaylistListSortField.recent:
-          cmp = a.updatedAt.compareTo(b.updatedAt);
-          if (cmp == 0) {
-            cmp = a.name.toLowerCase().compareTo(b.name.toLowerCase());
-          }
+          cmp = a.playlist.updatedAt.compareTo(b.playlist.updatedAt);
+          if (cmp == 0) cmp = a.lowerName.compareTo(b.lowerName);
         case PlaylistListSortField.title:
-          cmp = a.name.toLowerCase().compareTo(b.name.toLowerCase());
+          cmp = a.lowerName.compareTo(b.lowerName);
         case PlaylistListSortField.trackCount:
-          cmp = a.trackIds.length.compareTo(b.trackIds.length);
-          if (cmp == 0) {
-            cmp = a.name.toLowerCase().compareTo(b.name.toLowerCase());
-          }
+          cmp = a.playlist.trackIds.length.compareTo(b.playlist.trackIds.length);
+          if (cmp == 0) cmp = a.lowerName.compareTo(b.lowerName);
       }
 
       return _playlistSortAscending ? cmp : -cmp;
     });
 
+    final list = keyed.map((e) => e.playlist).toList(growable: false);
+    _cachedFilteredPlaylists = list;
+    _filteredPlaylistsSource = _playlists;
+    _filteredPlaylistsQuery = _searchQuery;
+    _filteredPlaylistsSortField = _playlistSortField;
+    _filteredPlaylistsSortAsc = _playlistSortAscending;
     return list;
   }
 
@@ -861,14 +947,12 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     final favorites = ref.watch(favoritesProvider);
     final isPlaylistMode = _groupMode == LibraryGroupMode.playlists;
     final isAlbumMode = _groupMode == LibraryGroupMode.albums;
-    final filteredTracks = _filteredTracks;
+    final filteredTracks = isPlaylistMode
+        ? const <Track>[]
+        : _filteredTracks;
     final allAlbums = isAlbumMode ? _allAlbums : const <AlbumGroup>[];
     final filteredAlbums = isAlbumMode
-        ? AlbumGroup.groupTracks(
-            filteredTracks,
-            sortField: _albumSortField,
-            ascending: _albumSortAscending,
-          )
+        ? _filteredAlbumsFor(filteredTracks)
         : const <AlbumGroup>[];
     final filteredPlaylists = isPlaylistMode
         ? _filteredPlaylists
@@ -879,6 +963,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
               if (t.id != null) t.id!: t,
           }
         : const <int, Track>{};
+    final swipeThreshold = LibraryTrackTile.swipeThresholdForWidth(
+      MediaQuery.sizeOf(context).width,
+    );
 
     final hasSearchableContent = isPlaylistMode
         ? _playlists.isNotEmpty
@@ -907,6 +994,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
 
     return CustomScrollView(
       controller: _scrollController,
+      cacheExtent: 300.0,
       slivers: [
         // Unified mode switcher (Tracks | Albums | Playlists)
         SliverToBoxAdapter(
@@ -1017,17 +1105,14 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
                 ),
                 delegate: SliverChildBuilderDelegate((context, index) {
                   final playlist = filteredPlaylists[index];
-                  final playlistTracks = <Track>[];
                   var totalDurationMs = 0;
                   for (final trackId in playlist.trackIds) {
                     final track = trackById[trackId];
                     if (track == null) continue;
-                    playlistTracks.add(track);
                     totalDurationMs += track.duration.inMilliseconds;
                   }
                   final artPaths =
-                      _playlistArtPaths[playlist.id] ??
-                      AlbumGroup.collectDistinctAlbumArtPaths(playlistTracks);
+                      _playlistArtPaths[playlist.id] ?? const <String>[];
 
                   return _PlaylistCard(
                     key: ValueKey('playlist_${playlist.id ?? playlist.name}'),
@@ -1040,7 +1125,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
                         ? null
                         : () => _showPlaylistOptions(playlist),
                   );
-                }, childCount: filteredPlaylists.length),
+                }, childCount: filteredPlaylists.length, addAutomaticKeepAlives: false),
               ),
             )
         else if (_allTracks.isEmpty)
@@ -1081,7 +1166,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
                     album: album,
                     onTap: () => _openAlbum(album),
                   );
-                }, childCount: filteredAlbums.length),
+                }, childCount: filteredAlbums.length, addAutomaticKeepAlives: false),
               ),
             )
         else if (filteredTracks.isEmpty)
@@ -1107,31 +1192,37 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
               16,
               _isSelectionMode ? 80 : 100,
             ),
-            sliver: SliverList(
-              delegate: SliverChildBuilderDelegate((context, index) {
-                final track = filteredTracks[index];
-                final isSelected = _selectedTrackIds.contains(track.id);
-                return LibraryTrackTile(
-                  key: ValueKey(track.id ?? track.filePath),
-                  track: track,
-                  isSelectionMode: _isSelectionMode,
-                  isSelected: isSelected,
-                  isFavorite: favorites.contains(track.id),
-                  onToggleFavorite: () =>
-                      ref.read(favoritesProvider.notifier).toggle(track.id!),
-                  onTap: _isSelectionMode
-                      ? () => _toggleTrackSelection(track)
-                      : () => _openTrackInPlayer(track),
-                  onLongPress: _isSelectionMode
-                      ? null
-                      : () => _enterSelectionMode(track),
-                  onAddToQueue: () => _addTrackToQueue(track),
-                  onAddToPlaylist: () => _showAddToPlaylistDialog(track),
-                  onEditTrack: () => _editTrackMetadata(track),
-                  onCopyMetadata: () => _copyMetadataFromTrack(track),
-                  onRemoveFromLibrary: () => _removeTrackFromLibrary(track),
-                );
-              }, childCount: filteredTracks.length),
+            sliver: SliverFixedExtentList(
+              itemExtent: LibraryTrackTile.itemExtent,
+              delegate: SliverChildBuilderDelegate(
+                (context, index) {
+                  final track = filteredTracks[index];
+                  final isSelected = _selectedTrackIds.contains(track.id);
+                  return LibraryTrackTile(
+                    key: ValueKey(track.id ?? track.filePath),
+                    track: track,
+                    isSelectionMode: _isSelectionMode,
+                    isSelected: isSelected,
+                    isFavorite: favorites.contains(track.id),
+                    swipeThreshold: swipeThreshold,
+                    onToggleFavorite: () =>
+                        ref.read(favoritesProvider.notifier).toggle(track.id!),
+                    onTap: _isSelectionMode
+                        ? () => _toggleTrackSelection(track)
+                        : () => _openTrackInPlayer(track),
+                    onLongPress: _isSelectionMode
+                        ? null
+                        : () => _enterSelectionMode(track),
+                    onAddToQueue: () => _addTrackToQueue(track),
+                    onAddToPlaylist: () => _showAddToPlaylistDialog(track),
+                    onEditTrack: () => _editTrackMetadata(track),
+                    onCopyMetadata: () => _copyMetadataFromTrack(track),
+                    onRemoveFromLibrary: () => _removeTrackFromLibrary(track),
+                  );
+                },
+                childCount: filteredTracks.length,
+                addAutomaticKeepAlives: false,
+              ),
             ),
           ),
       ],
@@ -3006,8 +3097,8 @@ class _AlbumCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final primary = Theme.of(context).colorScheme.primary;
-    final hasArt =
-        album.albumArtPath != null && File(album.albumArtPath!).existsSync();
+    final artPath = album.albumArtPath;
+    final hasArt = artPath != null && artPath.isNotEmpty;
     final durationLabel = AlbumGroup.formatTotalDuration(album.totalDuration);
 
     return Container(
@@ -3041,6 +3132,7 @@ class _AlbumCard extends StatelessWidget {
                               cacheWidth: 320,
                               cacheHeight: 320,
                               filterQuality: FilterQuality.low,
+                              gaplessPlayback: true,
                               errorBuilder: (_, _, _) => Center(
                                 child: Icon(
                                   Icons.album_rounded,
