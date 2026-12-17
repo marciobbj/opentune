@@ -551,6 +551,7 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
           children: [
             CustomScrollView(
               controller: _scrollController,
+              cacheExtent: 300.0,
               slivers: [
                 // App bar — switches cleanly to a pinned selection bar while selecting
                 if (_isSelectionMode)
@@ -865,6 +866,7 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                     padding: const EdgeInsets.symmetric(horizontal: 16),
                     sliver: SliverReorderableList(
                       itemCount: _tracks.length,
+                      itemExtent: _PlaylistTrackTile.itemExtent,
                       onReorder: _onReorder,
                       itemBuilder: (context, index) {
                         final track = _tracks[index];
@@ -1683,6 +1685,8 @@ class _PlaylistTrackTile extends StatelessWidget {
     this.removeLabel = 'Remove from playlist',
   });
 
+  static const double itemExtent = 74.0;
+
   @override
   Widget build(BuildContext context) {
     final primary = Theme.of(context).colorScheme.primary;
@@ -1692,9 +1696,11 @@ class _PlaylistTrackTile extends StatelessWidget {
             context.colors.bgDarkest,
           )
         : context.colors.bgCard.withValues(alpha: 0.4);
+    final artPath = track.albumArtPath;
+    final hasArt = artPath != null && artPath.isNotEmpty;
 
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 200),
+    return Container(
+      height: itemExtent - 6,
       margin: const EdgeInsets.only(bottom: 6),
       decoration: BoxDecoration(
         color: tileColor,
@@ -1713,15 +1719,14 @@ class _PlaylistTrackTile extends StatelessWidget {
           onLongPress: onLongPress,
           borderRadius: BorderRadius.circular(12),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 12),
             child: Row(
               children: [
                 // Selection checkbox or track number
                 SizedBox(
                   width: 24,
                   child: isSelectionMode
-                      ? AnimatedContainer(
-                          duration: const Duration(milliseconds: 200),
+                      ? Container(
                           width: 24,
                           height: 24,
                           decoration: BoxDecoration(
@@ -1765,17 +1770,16 @@ class _PlaylistTrackTile extends StatelessWidget {
                     borderRadius: BorderRadius.circular(10),
                   ),
                   clipBehavior: Clip.antiAlias,
-                  child:
-                      track.albumArtPath != null &&
-                          File(track.albumArtPath!).existsSync()
+                  child: hasArt
                       ? Image.file(
-                          File(track.albumArtPath!),
+                          File(artPath),
                           width: 42,
                           height: 42,
                           fit: BoxFit.cover,
                           cacheWidth: 84,
                           cacheHeight: 84,
                           filterQuality: FilterQuality.low,
+                          gaplessPlayback: true,
                           errorBuilder: (_, _, _) => Icon(
                             Icons.music_note_rounded,
                             color: color,
@@ -1792,6 +1796,7 @@ class _PlaylistTrackTile extends StatelessWidget {
                 // Track info
                 Expanded(
                   child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
