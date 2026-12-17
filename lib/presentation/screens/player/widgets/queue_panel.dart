@@ -47,160 +47,113 @@ class QueuePanel extends StatelessWidget {
       child: Column(
         children: [
           // Header
-          Container(
-            padding: EdgeInsets.only(
-              top: MediaQuery.of(context).padding.top + 12,
-              left: 16,
-              right: 8,
-              bottom: 12,
-            ),
-            decoration: BoxDecoration(
-              border: Border(
-                bottom: BorderSide(
-                  color: context.colors.surfaceBorder.withValues(alpha: 0.2),
-                ),
-              ),
-            ),
-            child: Row(
-              children: [
-                Icon(
-                  isFavorites ? Icons.star_rounded : Icons.queue_music_rounded,
-                  color: isFavorites
-                      ? context.colors.favorite
-                      : Theme.of(context).colorScheme.primary,
-                  size: 20,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        isFavorites ? 'Favorites Queue' : 'Queue',
-                        style: TextStyle(
-                          color: context.colors.textPrimary,
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                        ),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final isCompact = constraints.maxWidth < 310;
+              final titleBlock = Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      isFavorites ? 'Favorites Queue' : 'Queue',
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: context.colors.textPrimary,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
                       ),
-                      Text(
-                        '${queue.length} track${queue.length != 1 ? "s" : ""}${isShuffled ? " · Shuffled" : ""}',
-                        style: TextStyle(
-                          color: isShuffled
-                              ? Theme.of(
-                                  context,
-                                ).colorScheme.primary.withValues(alpha: 0.8)
-                              : context.colors.textMuted,
-                          fontSize: 11,
-                        ),
+                    ),
+                    Text(
+                      '${queue.length} track${queue.length != 1 ? "s" : ""}${isShuffled ? " · Shuffled" : ""}',
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: isShuffled
+                            ? Theme.of(
+                                context,
+                              ).colorScheme.primary.withValues(alpha: 0.8)
+                            : context.colors.textMuted,
+                        fontSize: 11,
                       ),
-                    ],
+                    ),
+                  ],
+                ),
+              );
+
+              final actionButtons = _buildActionButtons(context);
+              final closeButton = _buildCloseButton(context);
+
+              return Container(
+                padding: EdgeInsets.only(
+                  top: MediaQuery.of(context).padding.top + 12,
+                  left: isCompact ? 12 : 16,
+                  right: 8,
+                  bottom: isCompact ? 8 : 12,
+                ),
+                decoration: BoxDecoration(
+                  border: Border(
+                    bottom: BorderSide(
+                      color: context.colors.surfaceBorder.withValues(
+                        alpha: 0.2,
+                      ),
+                    ),
                   ),
                 ),
-                SizedBox(
-                  width: 132,
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      Container(
-                        width: 30,
-                        height: 30,
-                        decoration: BoxDecoration(
-                          color: isShuffled
-                              ? Theme.of(
-                                  context,
-                                ).colorScheme.primary.withValues(alpha: 0.15)
-                              : Colors.transparent,
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: IconButton(
-                          icon: Icon(
-                            Icons.shuffle_rounded,
-                            color: isShuffled
-                                ? Theme.of(context).colorScheme.primary
-                                : context.colors.textMuted,
-                            size: 16,
+                child: isCompact
+                    ? Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Row(
+                            children: [
+                              Icon(
+                                isFavorites
+                                    ? Icons.star_rounded
+                                    : Icons.queue_music_rounded,
+                                color: isFavorites
+                                    ? context.colors.favorite
+                                    : Theme.of(context).colorScheme.primary,
+                                size: 20,
+                              ),
+                              const SizedBox(width: 8),
+                              titleBlock,
+                              const SizedBox(width: 4),
+                              closeButton,
+                            ],
                           ),
-                          onPressed: onShuffleToggle,
-                          tooltip: isShuffled
-                              ? 'Disable shuffle'
-                              : 'Shuffle queue',
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints.tightFor(
-                            width: 30,
-                            height: 30,
+                          const SizedBox(height: 6),
+                          Row(children: actionButtons),
+                        ],
+                      )
+                    : Row(
+                        children: [
+                          Icon(
+                            isFavorites
+                                ? Icons.star_rounded
+                                : Icons.queue_music_rounded,
+                            color: isFavorites
+                                ? context.colors.favorite
+                                : Theme.of(context).colorScheme.primary,
+                            size: 20,
                           ),
-                          splashRadius: 16,
-                        ),
+                          const SizedBox(width: 8),
+                          titleBlock,
+                          const SizedBox(width: 4),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              ...actionButtons,
+                              const SizedBox(width: 4),
+                              closeButton,
+                            ],
+                          ),
+                        ],
                       ),
-                      const SizedBox(width: 4),
-                      SizedBox(
-                        width: 30,
-                        height: 30,
-                        child: IconButton(
-                          icon: Icon(
-                            Icons.restart_alt_rounded,
-                            color: startFromBeginning
-                                ? Theme.of(context).colorScheme.primary
-                                : context.colors.textMuted,
-                            size: 17,
-                          ),
-                          onPressed: onStartFromBeginningToggle,
-                          tooltip: startFromBeginning
-                              ? 'Start queue from beginning: on'
-                              : 'Start queue from beginning: off',
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints.tightFor(
-                            width: 30,
-                            height: 30,
-                          ),
-                          splashRadius: 16,
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      SizedBox(
-                        width: 30,
-                        height: 30,
-                        child: IconButton(
-                          icon: Icon(
-                            Icons.cleaning_services_rounded,
-                            color: context.colors.textMuted,
-                            size: 16,
-                          ),
-                          onPressed: onClearQueue,
-                          tooltip: 'Clean queue',
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints.tightFor(
-                            width: 30,
-                            height: 30,
-                          ),
-                          splashRadius: 16,
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      SizedBox(
-                        width: 30,
-                        height: 30,
-                        child: IconButton(
-                          icon: Icon(
-                            Icons.close_rounded,
-                            color: context.colors.textMuted,
-                            size: 17,
-                          ),
-                          onPressed: onClose,
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints.tightFor(
-                            width: 30,
-                            height: 30,
-                          ),
-                          splashRadius: 16,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
+              );
+            },
           ),
 
           // Queue list
@@ -267,6 +220,89 @@ class QueuePanel extends StatelessWidget {
                   ),
           ),
         ],
+      ),
+    );
+  }
+
+  List<Widget> _buildActionButtons(BuildContext context) {
+    final primary = Theme.of(context).colorScheme.primary;
+    return [
+      Container(
+        width: 30,
+        height: 30,
+        decoration: BoxDecoration(
+          color: isShuffled
+              ? primary.withValues(alpha: 0.15)
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: IconButton(
+          icon: Icon(
+            Icons.shuffle_rounded,
+            color: isShuffled ? primary : context.colors.textMuted,
+            size: 16,
+          ),
+          onPressed: onShuffleToggle,
+          tooltip: isShuffled ? 'Disable shuffle' : 'Shuffle queue',
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints.tightFor(width: 30, height: 30),
+          splashRadius: 16,
+        ),
+      ),
+      const SizedBox(width: 4),
+      SizedBox(
+        width: 30,
+        height: 30,
+        child: IconButton(
+          icon: Icon(
+            Icons.restart_alt_rounded,
+            color: startFromBeginning ? primary : context.colors.textMuted,
+            size: 17,
+          ),
+          onPressed: onStartFromBeginningToggle,
+          tooltip: startFromBeginning
+              ? 'Start queue from beginning: on'
+              : 'Start queue from beginning: off',
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints.tightFor(width: 30, height: 30),
+          splashRadius: 16,
+        ),
+      ),
+      const SizedBox(width: 4),
+      SizedBox(
+        width: 30,
+        height: 30,
+        child: IconButton(
+          icon: Icon(
+            Icons.cleaning_services_rounded,
+            color: context.colors.textMuted,
+            size: 16,
+          ),
+          onPressed: onClearQueue,
+          tooltip: 'Clean queue',
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints.tightFor(width: 30, height: 30),
+          splashRadius: 16,
+        ),
+      ),
+    ];
+  }
+
+  Widget _buildCloseButton(BuildContext context) {
+    return SizedBox(
+      width: 30,
+      height: 30,
+      child: IconButton(
+        icon: Icon(
+          Icons.close_rounded,
+          color: context.colors.textMuted,
+          size: 17,
+        ),
+        onPressed: onClose,
+        tooltip: 'Close queue',
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints.tightFor(width: 30, height: 30),
+        splashRadius: 16,
       ),
     );
   }
