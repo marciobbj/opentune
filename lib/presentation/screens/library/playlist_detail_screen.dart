@@ -1,6 +1,5 @@
 import 'dart:io';
 import 'dart:math';
-import 'dart:ui' as ui;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -135,12 +134,13 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
     }
   }
 
-  static const ColorFilter _bannerArtFilter = ColorFilter.matrix(<double>[
-    1.248, -0.180, -0.018, 0, -6.375,
-    -0.054, 1.122, -0.018, 0, -6.375,
-    -0.054, -0.180, 1.284, 0, -6.375,
-    0, 0, 0, 1, 0,
-  ]);
+  static ColorFilter _bannerArtFilterForOpacity(double opacity) =>
+      ColorFilter.matrix(<double>[
+        1.248, -0.180, -0.018, 0, -6.375,
+        -0.054, 1.122, -0.018, 0, -6.375,
+        -0.054, -0.180, 1.284, 0, -6.375,
+        0, 0, 0, opacity, 0,
+      ]);
 
   Widget _buildBannerIconPill(BuildContext context, IconData icon) {
     final isDark = context.colors.isDark;
@@ -207,82 +207,89 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
             children: [
               // Base color
               ColoredBox(color: context.colors.bgDark),
-              // Full-bleed horizontal strip of distinct album covers (or subtle watermark)
-              if (hasArt)
-                Opacity(
-                  opacity: (isDark ? 0.62 : 0.52) * t,
-                  child: ColorFiltered(
-                    colorFilter: _bannerArtFilter,
-                    child: ImageFiltered(
-                      imageFilter: ui.ImageFilter.blur(
-                        sigmaX: 2.6,
-                        sigmaY: 2.6,
-                        tileMode: ui.TileMode.clamp,
+              // Full-bleed horizontal strip of distinct album covers (or subtle watermark).
+              // Fold opacity into the ColorFilter matrix and decode at 220px with
+              // bilinear filtering instead of nesting Opacity + ColorFiltered +
+              // ImageFiltered(blur), avoiding per-frame offscreen FBO allocations
+              // while SliverAppBar collapses during scrolling.
+              if (t > 0.001) ...[
+                if (hasArt)
+                  RepaintBoundary(
+                    child: ColorFiltered(
+                      colorFilter: _bannerArtFilterForOpacity(
+                        (isDark ? 0.62 : 0.52) * t,
                       ),
                       child: PlaylistArtMosaic(
                         paths: _bannerArtPaths,
                         horizontalStrip: true,
                         gap: 0,
-                        cacheSize: 400,
+                        cacheSize: 220,
                         filterQuality: FilterQuality.medium,
                       ),
                     ),
-                  ),
-                )
-              else
-                Opacity(
-                  opacity: t,
-                  child: Align(
+                  )
+                else
+                  Align(
                     alignment: const Alignment(0.82, -0.15),
                     child: Icon(
                       _playlist.isFavorites
                           ? Icons.star_rounded
                           : Icons.queue_music_rounded,
-                      color: color.withValues(alpha: isDark ? 0.16 : 0.22),
+                      color: color.withValues(
+                        alpha: (isDark ? 0.16 : 0.22) * t,
+                      ),
                       size: 112,
                     ),
                   ),
-                ),
-              // Playlist color ambient tint
-              Opacity(
-                opacity: t,
-                child: DecoratedBox(
+                // Playlist color ambient tint (alpha scaled directly; no Opacity saveLayer)
+                DecoratedBox(
                   decoration: BoxDecoration(
                     gradient: RadialGradient(
                       center: const Alignment(-0.55, -0.75),
                       radius: 1.15,
                       colors: [
                         color.withValues(
-                          alpha: hasArt
-                              ? (_playlist.isFavorites ? 0.32 : 0.22)
-                              : (isDark ? 0.34 : 0.22),
+                          alpha:
+                              (hasArt
+                                  ? (_playlist.isFavorites ? 0.32 : 0.22)
+                                  : (isDark ? 0.34 : 0.22)) *
+                              t,
                         ),
                         Colors.transparent,
                       ],
                     ),
                   ),
                 ),
-              ),
-              // Vertical scrim melting seamlessly into bgDarkest in both dark & light themes
-              Opacity(
-                opacity: t,
-                child: DecoratedBox(
+                // Vertical scrim melting seamlessly into bgDarkest in both dark & light themes
+                DecoratedBox(
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
                       colors: isDark
                           ? [
-                              bgDarkest.withValues(alpha: hasArt ? 0.50 : 0.18),
-                              bgDarkest.withValues(alpha: hasArt ? 0.34 : 0.28),
-                              bgDarkest.withValues(alpha: hasArt ? 0.84 : 0.72),
-                              bgDarkest,
+                              bgDarkest.withValues(
+                                alpha: (hasArt ? 0.50 : 0.18) * t,
+                              ),
+                              bgDarkest.withValues(
+                                alpha: (hasArt ? 0.34 : 0.28) * t,
+                              ),
+                              bgDarkest.withValues(
+                                alpha: (hasArt ? 0.84 : 0.72) * t,
+                              ),
+                              bgDarkest.withValues(alpha: t),
                             ]
                           : [
-                              bgDarkest.withValues(alpha: hasArt ? 0.36 : 0.10),
-                              bgDarkest.withValues(alpha: hasArt ? 0.16 : 0.18),
-                              bgDarkest.withValues(alpha: hasArt ? 0.86 : 0.76),
-                              bgDarkest,
+                              bgDarkest.withValues(
+                                alpha: (hasArt ? 0.36 : 0.10) * t,
+                              ),
+                              bgDarkest.withValues(
+                                alpha: (hasArt ? 0.16 : 0.18) * t,
+                              ),
+                              bgDarkest.withValues(
+                                alpha: (hasArt ? 0.86 : 0.76) * t,
+                              ),
+                              bgDarkest.withValues(alpha: t),
                             ],
                       stops: isDark
                           ? const [0.0, 0.38, 0.76, 1.0]
@@ -290,7 +297,7 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                     ),
                   ),
                 ),
-              ),
+              ],
               // Expanded bottom metadata + Play All pill
               Positioned(
                 left: 20,

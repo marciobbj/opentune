@@ -101,6 +101,7 @@ class TopBar extends StatelessWidget {
                               cacheWidth: 96,
                               cacheHeight: 96,
                               filterQuality: FilterQuality.medium,
+                              gaplessPlayback: true,
                               errorBuilder: (_, _, _) =>
                                   const SizedBox.shrink(),
                             ),
