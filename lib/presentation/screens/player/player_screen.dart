@@ -16,10 +16,10 @@ import 'widgets/waveform_view.dart';
 import 'widgets/transport_controls.dart';
 import 'widgets/top_bar.dart';
 import 'widgets/bottom_controls.dart';
-import 'widgets/mini_waveform.dart';
 import 'widgets/tempo_control.dart';
 import 'widgets/pitch_control.dart';
 import 'widgets/queue_panel.dart';
+import '../../shared/waveform_style_picker.dart';
 import '../../../core/utils/share_image_generator.dart';
 
 class PlayerScreen extends ConsumerStatefulWidget {
@@ -35,6 +35,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   bool _showTempoPanel = false;
   bool _showPitchPanel = false;
   bool _showQueuePanel = false;
+  bool _showTotalDuration = false;
+  double _volumeBeforeMute = 0.7;
   Section? _draggingSection;
 
   @override
@@ -161,12 +163,65 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     setState(() => _draggingSection = section);
   }
 
+  Widget _buildVolumeControl(
+    BuildContext context, {
+    required double volume,
+    required ValueChanged<double> onChanged,
+    required VoidCallback onToggleMute,
+    required double sliderWidth,
+    required double thumbRadius,
+  }) {
+    final primary = Theme.of(context).colorScheme.primary;
+    final iconData = volume == 0
+        ? Icons.volume_off_rounded
+        : volume < 0.5
+        ? Icons.volume_down_rounded
+        : Icons.volume_up_rounded;
+
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        IconButton(
+          icon: Icon(iconData, size: 18),
+          color: volume == 0
+              ? context.colors.textMuted
+              : context.colors.textSecondary,
+          tooltip: volume == 0 ? 'Unmute' : 'Mute',
+          padding: const EdgeInsets.all(6),
+          constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+          onPressed: onToggleMute,
+        ),
+        SizedBox(
+          width: sliderWidth,
+          child: SliderTheme(
+            data: SliderTheme.of(context).copyWith(
+              trackHeight: 3,
+              thumbShape: RoundSliderThumbShape(
+                enabledThumbRadius: thumbRadius,
+              ),
+              overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
+              activeTrackColor: primary,
+              inactiveTrackColor: context.colors.surfaceBorder.withValues(
+                alpha: 0.35,
+              ),
+              thumbColor: primary,
+            ),
+            child: Slider(value: volume.clamp(0.0, 1.0), onChanged: onChanged),
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(playerProvider);
     final notifier = ref.read(playerProvider.notifier);
     final showAlbumArt = ref.watch(
       settingsProvider.select((s) => s.showAlbumArtInPlayer),
+    );
+    final waveformStyle = ref.watch(
+      settingsProvider.select((s) => s.waveformStyle),
     );
     final startQueueFromBeginning = ref.watch(
       settingsProvider.select((s) => s.startQueueFromBeginning),
@@ -182,8 +237,43 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       backgroundColor: context.colors.bgDarkest,
       body: Stack(
         children: [
-          // Background gradient
-          Container(decoration: BoxDecoration(color: context.colors.bgDarkest)),
+          // Subtle ambient background gradient
+          if (context.colors.isDark)
+            Stack(
+              fit: StackFit.expand,
+              children: [
+                const DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Color(0xFF0C121E),
+                        Color(0xFF0A0E17),
+                        Color(0xFF070A11),
+                      ],
+                      stops: [0.0, 0.55, 1.0],
+                    ),
+                  ),
+                ),
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: RadialGradient(
+                      center: const Alignment(0.0, -0.45),
+                      radius: 0.95,
+                      colors: [
+                        Theme.of(
+                          context,
+                        ).colorScheme.primary.withValues(alpha: 0.07),
+                        Colors.transparent,
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            )
+          else
+            Container(color: context.colors.bgDarkest),
 
           // Main content
           SafeArea(
@@ -237,7 +327,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                       Expanded(
                         flex: 5,
                         child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
                           child: AnimatedSwitcher(
                             duration: const Duration(milliseconds: 400),
                             child: WaveformView(
@@ -256,6 +346,23 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                               albumArtPath: showAlbumArt
                                   ? state.currentTrack?.albumArtPath
                                   : null,
+                              trackFilePath: showAlbumArt
+                                  ? state.currentTrack?.filePath
+                                  : null,
+                              trackBookmarkData: showAlbumArt
+                                  ? state.currentTrack?.bookmarkData
+                                  : null,
+                              style: waveformStyle,
+                              onStylePickerTap: () => showWaveformStylePicker(
+                                context: context,
+                                currentStyle: waveformStyle,
+                                primaryColor: Theme.of(
+                                  context,
+                                ).colorScheme.primary,
+                                onSelected: (style) => ref
+                                    .read(settingsProvider.notifier)
+                                    .setWaveformStyle(style),
+                              ),
                               onSeek: (progress) =>
                                   notifier.seekToProgress(progress),
                               onSectionUpdated: (section) =>
@@ -271,254 +378,215 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                         ),
                       ),
 
-                      // Mini waveform & time
+                      // Time row (aligned to waveform's 16px horizontal padding)
                       Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 8,
-                        ),
-                        child: Column(
+                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 2),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            AnimatedSwitcher(
-                              duration: const Duration(milliseconds: 400),
-                              child: MiniWaveform(
-                                key: ValueKey(state.waveformData),
-                                waveformData:
-                                    state.waveformData ?? _demoWaveform,
-                                progress: state.progress,
-                                duration: state.duration,
-                                sections: state.sections,
-                                loopStart: state.settings.loopStart,
-                                loopEnd: state.settings.loopEnd,
-                                loopEnabled: state.settings.loopEnabled,
-                                onSeek: (progress) =>
-                                    notifier.seekToProgress(progress),
+                            Text(
+                              _formatDuration(state.position),
+                              style: TextStyle(
+                                color: context.colors.textMuted,
+                                fontSize: 12,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
                               ),
                             ),
-                            const SizedBox(height: 6),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Text(
-                                  _formatDuration(state.position),
-                                  style: TextStyle(
-                                    color: context.colors.textMuted,
-                                    fontSize: 12,
-                                    fontFeatures: [
-                                      FontFeature.tabularFigures(),
-                                    ],
+                            MouseRegion(
+                              cursor: SystemMouseCursors.click,
+                              child: GestureDetector(
+                                onTap: () => setState(
+                                  () =>
+                                      _showTotalDuration = !_showTotalDuration,
+                                ),
+                                child: Tooltip(
+                                  message: _showTotalDuration
+                                      ? 'Show remaining time'
+                                      : 'Show total duration',
+                                  child: Text(
+                                    _showTotalDuration
+                                        ? _formatDuration(state.duration)
+                                        : '-${_formatDuration(state.duration > state.position ? state.duration - state.position : Duration.zero)}',
+                                    style: TextStyle(
+                                      color: context.colors.textMuted,
+                                      fontSize: 12,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
                                   ),
                                 ),
-                                Text(
-                                  '-${_formatDuration(state.duration - state.position)}',
-                                  style: TextStyle(
-                                    color: context.colors.textMuted,
-                                    fontSize: 12,
-                                    fontFeatures: [
-                                      FontFeature.tabularFigures(),
-                                    ],
-                                  ),
-                                ),
-                              ],
+                              ),
                             ),
                           ],
                         ),
                       ),
 
-                      // Player Controls & Volume
+                      // Player Controls, Volume & Bottom Practice Chips
                       LayoutBuilder(
                         builder: (context, constraints) {
                           final isWide = constraints.maxWidth > 500;
-                          if (isWide) {
-                            // Wide layout: volume slider positioned to the right
-                            return Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 4),
-                              child: Stack(
-                                alignment: Alignment.center,
-                                children: [
-                                  TransportControls(
-                                    isPlaying: state.isPlaying,
-                                    isLoading: state.isLoading,
-                                    onPlayPause: () =>
-                                        notifier.togglePlayPause(),
-                                    onSkipForward: () => notifier.skipForward(),
-                                    onSkipBackward: () =>
-                                        notifier.skipBackward(),
-                                    onSkipToStart: () =>
-                                        notifier.skipToPreviousTrack(),
-                                    onSkipToEnd: () =>
-                                        notifier.skipToNextTrack(),
+                          final volumeWidget = _buildVolumeControl(
+                            context,
+                            volume: state.volume,
+                            onChanged: (v) {
+                              if (v > 0) _volumeBeforeMute = v;
+                              notifier.setVolume(v);
+                            },
+                            onToggleMute: () {
+                              if (state.volume > 0) {
+                                _volumeBeforeMute = state.volume;
+                                notifier.setVolume(0);
+                              } else {
+                                notifier.setVolume(
+                                  _volumeBeforeMute > 0
+                                      ? _volumeBeforeMute
+                                      : 0.7,
+                                );
+                              }
+                            },
+                            sliderWidth: isWide ? 104 : 116,
+                            thumbRadius: isWide ? 5.5 : 5.0,
+                          );
+
+                          return Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (isWide)
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 6,
                                   ),
-                                  Positioned(
-                                    right: 20,
-                                    child: SizedBox(
-                                      width: 100,
-                                      child: Row(
-                                        children: [
-                                          Icon(
-                                            state.volume == 0
-                                                ? Icons.volume_off_rounded
-                                                : state.volume < 0.5
-                                                ? Icons.volume_down_rounded
-                                                : Icons.volume_up_rounded,
-                                            color: context.colors.textMuted
-                                                .withValues(alpha: 0.6),
-                                            size: 14,
+                                  child: Stack(
+                                    alignment: Alignment.center,
+                                    children: [
+                                      Positioned(
+                                        left: 16,
+                                        child: IconButton(
+                                          icon: const Icon(
+                                            Icons.shuffle_rounded,
+                                            size: 20,
                                           ),
-                                          Expanded(
-                                            child: SliderTheme(
-                                              data: SliderTheme.of(context).copyWith(
-                                                trackHeight: 2,
-                                                thumbShape:
-                                                    const RoundSliderThumbShape(
-                                                      enabledThumbRadius: 3.5,
-                                                    ),
-                                                overlayShape:
-                                                    const RoundSliderOverlayShape(
-                                                      overlayRadius: 10,
-                                                    ),
-                                                activeTrackColor: Theme.of(
-                                                  context,
-                                                ).colorScheme.primary,
-                                                inactiveTrackColor: context
-                                                    .colors
-                                                    .surfaceBorder
-                                                    .withValues(alpha: 0.15),
-                                                thumbColor: Theme.of(
-                                                  context,
-                                                ).colorScheme.primary,
-                                              ),
-                                              child: Slider(
-                                                value: state.volume,
-                                                onChanged: (v) =>
-                                                    notifier.setVolume(v),
-                                              ),
-                                            ),
-                                          ),
-                                        ],
+                                          color: state.isShuffled
+                                              ? AppColors.markerGreen
+                                              : context.colors.textSecondary,
+                                          style: state.isShuffled
+                                              ? IconButton.styleFrom(
+                                                  backgroundColor: AppColors
+                                                      .markerGreen
+                                                      .withValues(alpha: 0.14),
+                                                )
+                                              : null,
+                                          tooltip: state.isShuffled
+                                              ? 'Shuffle: ON'
+                                              : 'Shuffle: OFF',
+                                          onPressed: () =>
+                                              notifier.toggleShuffle(),
+                                        ),
                                       ),
-                                    ),
+                                      TransportControls(
+                                        isPlaying: state.isPlaying,
+                                        isLoading: state.isLoading,
+                                        onPlayPause: () =>
+                                            notifier.togglePlayPause(),
+                                        onSkipForward: () =>
+                                            notifier.skipForward(),
+                                        onSkipBackward: () =>
+                                            notifier.skipBackward(),
+                                        onSkipToStart: () =>
+                                            notifier.skipToPreviousTrack(),
+                                        onSkipToEnd: () =>
+                                            notifier.skipToNextTrack(),
+                                      ),
+                                      Positioned(
+                                        right: 16,
+                                        child: volumeWidget,
+                                      ),
+                                    ],
                                   ),
-                                ],
-                              ),
-                            );
-                          } else {
-                            // Narrow layout: transport controls + volume stacked vertically
-                            return Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 2),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  TransportControls(
-                                    isPlaying: state.isPlaying,
-                                    isLoading: state.isLoading,
-                                    onPlayPause: () =>
-                                        notifier.togglePlayPause(),
-                                    onSkipForward: () => notifier.skipForward(),
-                                    onSkipBackward: () =>
-                                        notifier.skipBackward(),
-                                    onSkipToStart: () =>
-                                        notifier.skipToPreviousTrack(),
-                                    onSkipToEnd: () =>
-                                        notifier.skipToNextTrack(),
+                                )
+                              else
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 4,
                                   ),
-                                  Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 40,
-                                    ),
-                                    child: Row(
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.center,
-                                      children: [
-                                        Icon(
-                                          state.volume == 0
-                                              ? Icons.volume_off_rounded
-                                              : state.volume < 0.5
-                                              ? Icons.volume_down_rounded
-                                              : Icons.volume_up_rounded,
-                                          color: context.colors.textMuted
-                                              .withValues(alpha: 0.6),
-                                          size: 14,
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      TransportControls(
+                                        isPlaying: state.isPlaying,
+                                        isLoading: state.isLoading,
+                                        onPlayPause: () =>
+                                            notifier.togglePlayPause(),
+                                        onSkipForward: () =>
+                                            notifier.skipForward(),
+                                        onSkipBackward: () =>
+                                            notifier.skipBackward(),
+                                        onSkipToStart: () =>
+                                            notifier.skipToPreviousTrack(),
+                                        onSkipToEnd: () =>
+                                            notifier.skipToNextTrack(),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      volumeWidget,
+                                    ],
+                                  ),
+                                ),
+
+                              // Tempo/Pitch panels (expandable)
+                              AnimatedSize(
+                                duration: const Duration(milliseconds: 300),
+                                curve: Curves.easeInOut,
+                                child: _showTempoPanel
+                                    ? _buildExpandablePanel(
+                                        child: TempoControl(
+                                          tempo: state.settings.tempo,
+                                          originalBpm:
+                                              state.currentTrack?.originalBpm ??
+                                              120.0,
+                                          onChanged: (v) =>
+                                              notifier.setTempo(v),
                                         ),
-                                        SizedBox(
-                                          width: 100,
-                                          child: SliderTheme(
-                                            data: SliderTheme.of(context).copyWith(
-                                              trackHeight: 2,
-                                              thumbShape:
-                                                  const RoundSliderThumbShape(
-                                                    enabledThumbRadius: 3.5,
-                                                  ),
-                                              overlayShape:
-                                                  const RoundSliderOverlayShape(
-                                                    overlayRadius: 10,
-                                                  ),
-                                              activeTrackColor: Theme.of(
-                                                context,
-                                              ).colorScheme.primary,
-                                              inactiveTrackColor: context
-                                                  .colors
-                                                  .surfaceBorder
-                                                  .withValues(alpha: 0.15),
-                                              thumbColor: Theme.of(
-                                                context,
-                                              ).colorScheme.primary,
-                                            ),
-                                            child: Slider(
-                                              value: state.volume,
-                                              onChanged: (v) =>
-                                                  notifier.setVolume(v),
-                                            ),
-                                          ),
+                                      )
+                                    : _showPitchPanel
+                                    ? _buildExpandablePanel(
+                                        child: PitchControl(
+                                          pitch: state.settings.pitch,
+                                          onChanged: (v) =>
+                                              notifier.setPitch(v),
                                         ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
+                                      )
+                                    : const SizedBox.shrink(),
                               ),
-                            );
-                          }
+
+                              // Bottom controls
+                              BottomControls(
+                                tempo: state.settings.tempo,
+                                pitch: state.settings.pitch,
+                                loopEnabled: state.settings.loopEnabled,
+                                hasLoop: state.settings.hasLoop,
+                                sectionCount: state.sections.length,
+                                isShuffled: state.isShuffled,
+                                showShuffle: !isWide,
+                                onTempoTap: _toggleTempoPanel,
+                                onPitchTap: _togglePitchPanel,
+                                onSectionsTap: () => _showSectionsSheet(
+                                  context,
+                                  state,
+                                  notifier,
+                                ),
+                                onLoopToggle: () => _showLoopSelector(
+                                  context,
+                                  state,
+                                  notifier,
+                                ),
+                                onShuffleTap: () => notifier.toggleShuffle(),
+                              ),
+                            ],
+                          );
                         },
-                      ),
-
-                      // Tempo/Pitch panels (expandable)
-                      AnimatedSize(
-                        duration: const Duration(milliseconds: 300),
-                        curve: Curves.easeInOut,
-                        child: _showTempoPanel
-                            ? _buildExpandablePanel(
-                                child: TempoControl(
-                                  tempo: state.settings.tempo,
-                                  originalBpm:
-                                      state.currentTrack?.originalBpm ?? 120.0,
-                                  onChanged: (v) => notifier.setTempo(v),
-                                ),
-                              )
-                            : _showPitchPanel
-                            ? _buildExpandablePanel(
-                                child: PitchControl(
-                                  pitch: state.settings.pitch,
-                                  onChanged: (v) => notifier.setPitch(v),
-                                ),
-                              )
-                            : const SizedBox.shrink(),
-                      ),
-
-                      // Bottom controls
-                      BottomControls(
-                        tempo: state.settings.tempo,
-                        pitch: state.settings.pitch,
-                        loopEnabled: state.settings.loopEnabled,
-                        hasLoop: state.settings.hasLoop,
-                        sectionCount: state.sections.length,
-                        isShuffled: state.isShuffled,
-                        onTempoTap: _toggleTempoPanel,
-                        onPitchTap: _togglePitchPanel,
-                        onSectionsTap: () =>
-                            _showSectionsSheet(context, state, notifier),
-                        onLoopToggle: () =>
-                            _showLoopSelector(context, state, notifier),
-                        onShuffleTap: () => notifier.toggleShuffle(),
                       ),
                     ],
                   ),

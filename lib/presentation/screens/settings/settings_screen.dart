@@ -6,8 +6,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/cache_service.dart';
 import '../../../core/utils/update_service.dart';
+import '../../../domain/entities/waveform_style.dart';
 import '../../providers/settings_provider.dart';
 import '../../providers/update_provider.dart';
+import '../../shared/waveform_style_picker.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -24,6 +26,20 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   void initState() {
     super.initState();
     _loadCacheSize();
+  }
+
+  Future<void> _showWaveformStylePicker(
+    BuildContext context,
+    WaveformStyle currentStyle,
+    Color primaryColor,
+  ) {
+    return showWaveformStylePicker(
+      context: context,
+      currentStyle: currentStyle,
+      primaryColor: primaryColor,
+      onSelected: (style) =>
+          ref.read(settingsProvider.notifier).setWaveformStyle(style),
+    );
   }
 
   Future<void> _loadCacheSize() async {
@@ -104,6 +120,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
     final showAlbumArt = ref.watch(
       settingsProvider.select((s) => s.showAlbumArtInPlayer),
+    );
+    final waveformStyle = ref.watch(
+      settingsProvider.select((s) => s.waveformStyle),
     );
     final startQueueFromBeginning = ref.watch(
       settingsProvider.select((s) => s.startQueueFromBeginning),
@@ -301,6 +320,53 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           .read(settingsProvider.notifier)
                           .setShowAlbumArtInPlayer(value);
                     },
+                  ),
+                  Divider(
+                    height: 1,
+                    color: Theme.of(
+                      context,
+                    ).colorScheme.surfaceContainerHighest,
+                  ),
+                  ListTile(
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 8,
+                    ),
+                    leading: Icon(
+                      Icons.graphic_eq_rounded,
+                      color: Theme.of(context).iconTheme.color,
+                    ),
+                    title: const Text(
+                      'Waveform Style',
+                      style: TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    subtitle: Text(
+                      '${waveformStyle.label} — ${waveformStyle.description}',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          waveformStyle.label,
+                          style: TextStyle(
+                            color: currentColor,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        Icon(
+                          Icons.chevron_right_rounded,
+                          color: Theme.of(context).iconTheme.color,
+                        ),
+                      ],
+                    ),
+                    onTap: () => _showWaveformStylePicker(
+                      context,
+                      waveformStyle,
+                      currentColor,
+                    ),
                   ),
                   Divider(
                     height: 1,

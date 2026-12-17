@@ -2,12 +2,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../domain/entities/waveform_style.dart';
+
 class SettingsState {
   final Color? customPrimaryColor;
   final ThemeMode themeMode;
   final bool clearColor;
   final bool showAlbumArtInPlayer;
   final bool startQueueFromBeginning;
+  final WaveformStyle waveformStyle;
 
   const SettingsState({
     this.customPrimaryColor,
@@ -15,6 +18,7 @@ class SettingsState {
     this.clearColor = false,
     this.showAlbumArtInPlayer = true,
     this.startQueueFromBeginning = false,
+    this.waveformStyle = WaveformStyle.classic,
   });
 
   SettingsState copyWith({
@@ -23,6 +27,7 @@ class SettingsState {
     bool clearColor = false,
     bool? showAlbumArtInPlayer,
     bool? startQueueFromBeginning,
+    WaveformStyle? waveformStyle,
   }) {
     return SettingsState(
       customPrimaryColor: clearColor
@@ -32,6 +37,7 @@ class SettingsState {
       showAlbumArtInPlayer: showAlbumArtInPlayer ?? this.showAlbumArtInPlayer,
       startQueueFromBeginning:
           startQueueFromBeginning ?? this.startQueueFromBeginning,
+      waveformStyle: waveformStyle ?? this.waveformStyle,
     );
   }
 }
@@ -42,6 +48,7 @@ class SettingsNotifier extends StateNotifier<SettingsState> {
   static const String _showAlbumArtInPlayerKey = 'show_album_art_in_player';
   static const String _startQueueFromBeginningKey =
       'start_queue_from_beginning';
+  static const String _waveformStyleKey = 'waveform_style';
 
   SettingsNotifier() : super(const SettingsState()) {
     _loadSettings();
@@ -74,11 +81,17 @@ class SettingsNotifier extends StateNotifier<SettingsState> {
     final startQueueFromBeginning =
         prefs.getBool(_startQueueFromBeginningKey) ?? false;
 
+    // Load waveform style
+    final waveformStyle = WaveformStyle.fromKey(
+      prefs.getString(_waveformStyleKey),
+    );
+
     state = state.copyWith(
       customPrimaryColor: color,
       themeMode: mode,
       showAlbumArtInPlayer: showAlbumArt,
       startQueueFromBeginning: startQueueFromBeginning,
+      waveformStyle: waveformStyle,
     );
   }
 
@@ -110,6 +123,12 @@ class SettingsNotifier extends StateNotifier<SettingsState> {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_startQueueFromBeginningKey, value);
     state = state.copyWith(startQueueFromBeginning: value);
+  }
+
+  Future<void> setWaveformStyle(WaveformStyle style) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_waveformStyleKey, style.key);
+    state = state.copyWith(waveformStyle: style);
   }
 }
 

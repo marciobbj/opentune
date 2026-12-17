@@ -50,11 +50,9 @@ class TopBar extends StatelessWidget {
         top: MediaQuery.of(context).padding.top + 8,
         left: 12,
         right: 12,
-        bottom: 0,
+        bottom: sections.isNotEmpty ? 8 : 2,
       ),
-      decoration: BoxDecoration(
-        color: context.colors.bgDarkest.withValues(alpha: 0.95),
-      ),
+      color: Colors.transparent,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -68,67 +66,75 @@ class TopBar extends StatelessWidget {
                   onPressed: onBackPressed,
                 ),
               Expanded(
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    if (albumArtPath != null &&
-                        File(albumArtPath!).existsSync())
-                      Padding(
-                        padding: const EdgeInsets.only(right: 10),
-                        child: Container(
-                          width: 36,
-                          height: 36,
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(8),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withValues(alpha: 0.3),
-                                blurRadius: 6,
-                                offset: const Offset(0, 2),
+                child: Padding(
+                  padding: const EdgeInsets.only(left: 2, right: 8),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.start,
+                    children: [
+                      if (albumArtPath != null &&
+                          File(albumArtPath!).existsSync())
+                        Padding(
+                          padding: const EdgeInsets.only(right: 12),
+                          child: Container(
+                            width: 40,
+                            height: 40,
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.12),
+                                width: 0.5,
                               ),
-                            ],
-                          ),
-                          clipBehavior: Clip.antiAlias,
-                          child: Image.file(
-                            File(albumArtPath!),
-                            width: 36,
-                            height: 36,
-                            fit: BoxFit.cover,
-                            cacheWidth: 72,
-                            cacheHeight: 72,
-                            filterQuality: FilterQuality.low,
-                            errorBuilder: (_, __, ___) =>
-                                const SizedBox.shrink(),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withValues(alpha: 0.35),
+                                  blurRadius: 8,
+                                  offset: const Offset(0, 2),
+                                ),
+                              ],
+                            ),
+                            clipBehavior: Clip.antiAlias,
+                            child: Image.file(
+                              File(albumArtPath!),
+                              width: 40,
+                              height: 40,
+                              fit: BoxFit.cover,
+                              cacheWidth: 96,
+                              cacheHeight: 96,
+                              filterQuality: FilterQuality.medium,
+                              errorBuilder: (_, _, _) =>
+                                  const SizedBox.shrink(),
+                            ),
                           ),
                         ),
-                      ),
-                    Flexible(
-                      child: Column(
-                        children: [
-                          Text(
-                            trackTitle,
-                            style: TextStyle(
-                              color: context.colors.textPrimary,
-                              fontSize: 16,
-                              fontWeight: FontWeight.w600,
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              trackTitle,
+                              style: TextStyle(
+                                color: context.colors.textPrimary,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w600,
+                              ),
+                              textAlign: TextAlign.start,
+                              overflow: TextOverflow.ellipsis,
                             ),
-                            textAlign: TextAlign.center,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            trackArtist,
-                            style: TextStyle(
-                              color: context.colors.textMuted,
-                              fontSize: 12,
+                            const SizedBox(height: 2),
+                            Text(
+                              trackArtist,
+                              style: TextStyle(
+                                color: context.colors.textSecondary,
+                                fontSize: 12,
+                              ),
+                              textAlign: TextAlign.start,
+                              overflow: TextOverflow.ellipsis,
                             ),
-                            textAlign: TextAlign.center,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
               // Favorite (star) button

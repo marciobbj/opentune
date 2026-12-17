@@ -8,6 +8,7 @@ class BottomControls extends StatelessWidget {
   final bool hasLoop;
   final int sectionCount;
   final bool isShuffled;
+  final bool showShuffle;
   final VoidCallback? onTempoTap;
   final VoidCallback? onPitchTap;
   final VoidCallback? onLoopToggle;
@@ -22,6 +23,7 @@ class BottomControls extends StatelessWidget {
     required this.hasLoop,
     this.sectionCount = 0,
     this.isShuffled = false,
+    this.showShuffle = false,
     this.onTempoTap,
     this.onPitchTap,
     this.onLoopToggle,
@@ -40,20 +42,17 @@ class BottomControls extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       padding: EdgeInsets.only(
-        bottom: MediaQuery.of(context).padding.bottom + 8,
+        bottom: MediaQuery.of(context).padding.bottom + 14,
         left: 16,
         right: 16,
-        top: 12,
+        top: 10,
       ),
-      decoration: BoxDecoration(
-        color: context.colors.bgDarkest.withValues(alpha: 0.95),
-      ),
+      color: Colors.transparent,
       child: Wrap(
         alignment: WrapAlignment.center,
         spacing: 8,
-        runSpacing: 6,
+        runSpacing: 8,
         children: [
-          // Tempo
           _ControlChip(
             label: 'Tempo',
             value: _tempoText,
@@ -62,8 +61,6 @@ class BottomControls extends StatelessWidget {
             activeColor: Theme.of(context).colorScheme.primary,
             onTap: onTempoTap,
           ),
-
-          // Pitch
           _ControlChip(
             label: 'Pitch',
             value: _pitchText,
@@ -72,47 +69,46 @@ class BottomControls extends StatelessWidget {
             activeColor: context.colors.secondary,
             onTap: onPitchTap,
           ),
-
-          // Sections
           _ControlChip(
             label: 'Sections',
             value: sectionCount > 0 ? '$sectionCount' : 'Add',
             icon: Icons.bookmarks_rounded,
             isActive: sectionCount > 0,
+            mutedValue: sectionCount == 0,
             activeColor: AppColors.markerOrange,
             onTap: onSectionsTap,
           ),
-
-          // Loop toggle
           _ControlChip(
-            label: 'Loop',
-            value: loopEnabled ? 'ON' : 'OFF',
+            label: loopEnabled ? 'Loop' : 'A–B',
+            value: loopEnabled ? 'ON' : 'Loop',
             icon: Icons.repeat_rounded,
             isActive: loopEnabled,
+            mutedValue: !loopEnabled,
             activeColor: AppColors.markerCyan,
             onTap: onLoopToggle,
           ),
-
-          // Shuffle
-          _ControlChip(
-            label: 'Shuffle',
-            value: isShuffled ? 'ON' : 'OFF',
-            icon: Icons.shuffle_rounded,
-            isActive: isShuffled,
-            activeColor: AppColors.markerGreen,
-            onTap: onShuffleTap,
-          ),
+          if (showShuffle)
+            _ControlChip(
+              label: isShuffled ? 'Shuffle' : 'Queue',
+              value: isShuffled ? 'ON' : 'Shuffle',
+              icon: Icons.shuffle_rounded,
+              isActive: isShuffled,
+              mutedValue: !isShuffled,
+              activeColor: AppColors.markerGreen,
+              onTap: onShuffleTap,
+            ),
         ],
       ),
     );
   }
 }
 
-class _ControlChip extends StatelessWidget {
+class _ControlChip extends StatefulWidget {
   final String label;
   final String value;
   final IconData icon;
   final bool isActive;
+  final bool mutedValue;
   final Color activeColor;
   final VoidCallback? onTap;
 
@@ -121,58 +117,89 @@ class _ControlChip extends StatelessWidget {
     required this.value,
     required this.icon,
     this.isActive = false,
+    this.mutedValue = false,
     required this.activeColor,
     this.onTap,
   });
 
   @override
+  State<_ControlChip> createState() => _ControlChipState();
+}
+
+class _ControlChipState extends State<_ControlChip> {
+  bool _isHovered = false;
+
+  @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-        decoration: BoxDecoration(
-          color: isActive
-              ? activeColor.withValues(alpha: 0.12)
-              : context.colors.bgCard.withValues(alpha: 0.6),
+    final colors = context.colors;
+    final bgColor = widget.isActive
+        ? widget.activeColor.withValues(alpha: _isHovered ? 0.18 : 0.13)
+        : colors.bgCard.withValues(alpha: _isHovered ? 0.88 : 0.56);
+    final borderColor = widget.isActive
+        ? widget.activeColor.withValues(alpha: _isHovered ? 0.6 : 0.42)
+        : colors.surfaceBorder.withValues(alpha: _isHovered ? 0.65 : 0.35);
+
+    return MouseRegion(
+      cursor: widget.onTap != null
+          ? SystemMouseCursors.click
+          : SystemMouseCursors.basic,
+      onEnter: (_) => setState(() => _isHovered = true),
+      onExit: (_) => setState(() => _isHovered = false),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: widget.onTap,
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: isActive
-                ? activeColor.withValues(alpha: 0.4)
-                : context.colors.surfaceBorder.withValues(alpha: 0.3),
-            width: 0.5,
+          splashColor: widget.activeColor.withValues(alpha: 0.16),
+          highlightColor: widget.activeColor.withValues(alpha: 0.08),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            constraints: const BoxConstraints(minWidth: 74),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            decoration: BoxDecoration(
+              color: bgColor,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: borderColor, width: 0.7),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  widget.icon,
+                  color: widget.isActive
+                      ? widget.activeColor
+                      : (_isHovered ? colors.textSecondary : colors.textMuted),
+                  size: 18,
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  widget.value,
+                  style: TextStyle(
+                    color: widget.isActive
+                        ? widget.activeColor
+                        : (widget.mutedValue
+                              ? colors.textSecondary
+                              : colors.textPrimary),
+                    fontSize: 12,
+                    fontWeight: widget.mutedValue && !widget.isActive
+                        ? FontWeight.w600
+                        : FontWeight.w700,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+                Text(
+                  widget.label,
+                  style: TextStyle(
+                    color: widget.isActive
+                        ? widget.activeColor.withValues(alpha: 0.75)
+                        : colors.textMuted,
+                    fontSize: 9,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ],
+            ),
           ),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              icon,
-              color: isActive ? activeColor : context.colors.textMuted,
-              size: 18,
-            ),
-            const SizedBox(height: 3),
-            Text(
-              value,
-              style: TextStyle(
-                color: isActive ? activeColor : context.colors.textPrimary,
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
-            ),
-            Text(
-              label,
-              style: TextStyle(
-                color: isActive
-                    ? activeColor.withValues(alpha: 0.7)
-                    : context.colors.textMuted,
-                fontSize: 9,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-          ],
         ),
       ),
     );
