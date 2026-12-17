@@ -1,6 +1,8 @@
 #include "my_application.h"
 
+#include <cstdio>
 #include <flutter_linux/flutter_linux.h>
+#include <unistd.h>
 #ifdef GDK_WINDOWING_X11
 #include <gdk/gdkx.h>
 #endif
@@ -8,13 +10,69 @@
 #include "flutter/generated_plugin_registrant.h"
 #include "mpris_service.h"
 
+namespace {
+constexpr const char* kLifecycleChannelName = "opentune/lifecycle";
+}  // namespace
+
 struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
+  GtkWindow* main_window;
+  gulong window_destroy_handler;
+  FlMethodChannel* lifecycle_channel;
   MprisService* mpris_service;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
+
+static void cleanup_window_services(MyApplication* self) {
+  if (self->main_window != nullptr && self->window_destroy_handler != 0) {
+    g_signal_handler_disconnect(self->main_window,
+                                self->window_destroy_handler);
+    self->window_destroy_handler = 0;
+  }
+  self->main_window = nullptr;
+
+  if (self->lifecycle_channel != nullptr) {
+    fl_method_channel_set_method_call_handler(self->lifecycle_channel, nullptr,
+                                              nullptr, nullptr);
+    g_clear_object(&self->lifecycle_channel);
+  }
+  g_clear_pointer(&self->mpris_service, mpris_service_free);
+}
+
+static void on_main_window_destroy(GtkWidget* widget, gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  self->main_window = nullptr;
+  self->window_destroy_handler = 0;
+  // Release MPRIS & lifecycle channels before FlView/FlEngine finalizes so
+  // GDBus or platform callbacks cannot post tasks into a tearing-down engine.
+  cleanup_window_services(self);
+}
+
+static void handle_lifecycle_method_call(FlMethodChannel* channel,
+                                         FlMethodCall* method_call,
+                                         gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  const gchar* method = fl_method_call_get_name(method_call);
+
+  if (g_strcmp0(method, "terminate") == 0) {
+    // DesktopShutdownHandler has already hidden the window, stopped and
+    // disposed the player, flushed SQLite and SharedPreferences, and released
+    // the single-instance lock. Skip FlView/FlEngine teardown and exit
+    // directly via _exit(0): Flutter 3.41's FlTaskRunner has a dispose race
+    // that can leave a dangling GSource timeout firing
+    // fl_task_runner_on_expired_timeout() on freed memory while the GLib main
+    // loop drains before main.cc reaches _exit().
+    cleanup_window_services(self);
+    std::fflush(nullptr);
+    _exit(0);
+  }
+
+  g_autoptr(FlMethodResponse) response =
+      FL_METHOD_RESPONSE(fl_method_not_implemented_response_new());
+  fl_method_call_respond(method_call, response, nullptr);
+}
 
 // Called when first Flutter frame received.
 static void first_frame_cb(MyApplication* self, FlView* view) {
@@ -51,7 +109,19 @@ static void my_application_activate(GApplication* application) {
 
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
 
-  g_clear_pointer(&self->mpris_service, mpris_service_free);
+  cleanup_window_services(self);
+  self->main_window = window;
+  self->window_destroy_handler = g_signal_connect(
+      window, "destroy", G_CALLBACK(on_main_window_destroy), self);
+
+  FlEngine* engine = fl_view_get_engine(view);
+  FlBinaryMessenger* messenger = fl_engine_get_binary_messenger(engine);
+  g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
+  self->lifecycle_channel = fl_method_channel_new(
+      messenger, kLifecycleChannelName, FL_METHOD_CODEC(codec));
+  fl_method_channel_set_method_call_handler(
+      self->lifecycle_channel, handle_lifecycle_method_call, self, nullptr);
+
   self->mpris_service = mpris_service_new(view, window);
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
@@ -90,7 +160,7 @@ static void my_application_startup(GApplication* application) {
 // Implements GApplication::shutdown.
 static void my_application_shutdown(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
-  g_clear_pointer(&self->mpris_service, mpris_service_free);
+  cleanup_window_services(self);
 
   G_APPLICATION_CLASS(my_application_parent_class)->shutdown(application);
 }
@@ -98,7 +168,7 @@ static void my_application_shutdown(GApplication* application) {
 // Implements GObject::dispose.
 static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
-  g_clear_pointer(&self->mpris_service, mpris_service_free);
+  cleanup_window_services(self);
   g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
   G_OBJECT_CLASS(my_application_parent_class)->dispose(object);
 }
