@@ -238,6 +238,13 @@ class WaveformPainter extends CustomPainter {
     final centerX = (startX + endX) / 2;
     final label = section.label;
 
+    final sectionWidth = endX - startX;
+    final maxChipWidth = sectionWidth - 4;
+    final chipHeight = 18.0;
+    final chipY = 6.0;
+
+    if (maxChipWidth <= 8) return;
+
     final textPainter = TextPainter(
       text: TextSpan(
         text: label,
@@ -249,40 +256,85 @@ class WaveformPainter extends CustomPainter {
         ),
       ),
       textDirection: TextDirection.ltr,
-    )..layout();
+    );
 
-    final sectionWidth = endX - startX;
-    final maxChipWidth = sectionWidth - 4;
-    final chipHeight = 18.0;
-    final chipY = 6.0;
+    try {
+      textPainter.layout();
 
-    if (maxChipWidth <= 8) return;
-
-    // Relayout with ellipsis if text is wider than the section allows
-    final constrainedTextWidth = maxChipWidth - 12;
-    if (textPainter.width > constrainedTextWidth) {
-      final ellipsizedPainter = TextPainter(
-        text: TextSpan(
-          text: label,
-          style: TextStyle(
-            color: section.color,
-            fontSize: 10,
-            fontWeight: FontWeight.w600,
-            letterSpacing: 0.3,
+      // Relayout with ellipsis if text is wider than the section allows
+      final constrainedTextWidth = maxChipWidth - 12;
+      if (textPainter.width > constrainedTextWidth) {
+        final ellipsizedPainter = TextPainter(
+          text: TextSpan(
+            text: label,
+            style: TextStyle(
+              color: section.color,
+              fontSize: 10,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0.3,
+            ),
           ),
-        ),
-        textDirection: TextDirection.ltr,
-        ellipsis: '…',
-        maxLines: 1,
-      )..layout(maxWidth: constrainedTextWidth);
+          textDirection: TextDirection.ltr,
+          ellipsis: '…',
+          maxLines: 1,
+        );
+        try {
+          ellipsizedPainter.layout(maxWidth: constrainedTextWidth);
 
-      final chipWidth = ellipsizedPainter.width + 12;
+          final chipWidth = ellipsizedPainter.width + 12;
+
+          final chipRect = RRect.fromRectAndRadius(
+            Rect.fromLTWH(startX + 2, chipY, chipWidth, chipHeight),
+            const Radius.circular(5),
+          );
+
+          final chipBg = Paint()
+            ..color = hasAlbumArt
+                ? Color.alphaBlend(
+                    section.color.withValues(alpha: 0.24),
+                    const Color(0xA60A0E17),
+                  )
+                : section.color.withValues(alpha: 0.2)
+            ..style = PaintingStyle.fill;
+          canvas.drawRRect(chipRect, chipBg);
+
+          final chipBorder = Paint()
+            ..color = section.color.withValues(alpha: 0.5)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 0.5;
+          canvas.drawRRect(chipRect, chipBorder);
+
+          ellipsizedPainter.paint(
+            canvas,
+            Offset(
+              startX + 2 + 6,
+              chipY + (chipHeight - ellipsizedPainter.height) / 2,
+            ),
+          );
+        } finally {
+          ellipsizedPainter.dispose();
+        }
+        return;
+      }
+
+      final chipWidth = textPainter.width + 12;
+
+      // Clamp so the chip doesn't overflow the section or the waveform
+      final clampedCenterX = centerX.clamp(
+        startX + chipWidth / 2,
+        endX - chipWidth / 2,
+      );
 
       final chipRect = RRect.fromRectAndRadius(
-        Rect.fromLTWH(startX + 2, chipY, chipWidth, chipHeight),
+        Rect.fromCenter(
+          center: Offset(clampedCenterX, chipY + chipHeight / 2),
+          width: chipWidth,
+          height: chipHeight,
+        ),
         const Radius.circular(5),
       );
 
+      // Chip background
       final chipBg = Paint()
         ..color = hasAlbumArt
             ? Color.alphaBlend(
@@ -293,65 +345,24 @@ class WaveformPainter extends CustomPainter {
         ..style = PaintingStyle.fill;
       canvas.drawRRect(chipRect, chipBg);
 
+      // Chip border
       final chipBorder = Paint()
         ..color = section.color.withValues(alpha: 0.5)
         ..style = PaintingStyle.stroke
         ..strokeWidth = 0.5;
       canvas.drawRRect(chipRect, chipBorder);
 
-      ellipsizedPainter.paint(
+      // Text
+      textPainter.paint(
         canvas,
         Offset(
-          startX + 2 + 6,
-          chipY + (chipHeight - ellipsizedPainter.height) / 2,
+          clampedCenterX - textPainter.width / 2,
+          chipY + (chipHeight - textPainter.height) / 2,
         ),
       );
-      return;
+    } finally {
+      textPainter.dispose();
     }
-
-    final chipWidth = textPainter.width + 12;
-
-    // Clamp so the chip doesn't overflow the section or the waveform
-    final clampedCenterX = centerX.clamp(
-      startX + chipWidth / 2,
-      endX - chipWidth / 2,
-    );
-
-    final chipRect = RRect.fromRectAndRadius(
-      Rect.fromCenter(
-        center: Offset(clampedCenterX, chipY + chipHeight / 2),
-        width: chipWidth,
-        height: chipHeight,
-      ),
-      const Radius.circular(5),
-    );
-
-    // Chip background
-    final chipBg = Paint()
-      ..color = hasAlbumArt
-          ? Color.alphaBlend(
-              section.color.withValues(alpha: 0.24),
-              const Color(0xA60A0E17),
-            )
-          : section.color.withValues(alpha: 0.2)
-      ..style = PaintingStyle.fill;
-    canvas.drawRRect(chipRect, chipBg);
-
-    // Chip border
-    final chipBorder = Paint()
-      ..color = section.color.withValues(alpha: 0.5)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.5;
-    canvas.drawRRect(chipRect, chipBorder);
-
-    // Text
-    textPainter.paint(
-      canvas,
-      Offset(
-        clampedCenterX - textPainter.width / 2,
-        chipY + (chipHeight - textPainter.height) / 2,
-      ),
-    );
   }
 
   void _drawLoopRegion(Canvas canvas, Size size) {
@@ -415,27 +426,32 @@ class WaveformPainter extends CustomPainter {
         ),
       ),
       textDirection: TextDirection.ltr,
-    )..layout();
-
-    final bgRect = RRect.fromRectAndRadius(
-      Rect.fromCenter(center: Offset(x, 14), width: 20, height: 18),
-      const Radius.circular(4),
     );
+    try {
+      textPainter.layout();
 
-    final bgPaint = Paint()
-      ..color = hasAlbumArt
-          ? Color.alphaBlend(
-              color.withValues(alpha: 0.24),
-              const Color(0xA60A0E17),
-            )
-          : color.withValues(alpha: 0.2)
-      ..style = PaintingStyle.fill;
+      final bgRect = RRect.fromRectAndRadius(
+        Rect.fromCenter(center: Offset(x, 14), width: 20, height: 18),
+        const Radius.circular(4),
+      );
 
-    canvas.drawRRect(bgRect, bgPaint);
-    textPainter.paint(
-      canvas,
-      Offset(x - textPainter.width / 2, 14 - textPainter.height / 2),
-    );
+      final bgPaint = Paint()
+        ..color = hasAlbumArt
+            ? Color.alphaBlend(
+                color.withValues(alpha: 0.24),
+                const Color(0xA60A0E17),
+              )
+            : color.withValues(alpha: 0.2)
+        ..style = PaintingStyle.fill;
+
+      canvas.drawRRect(bgRect, bgPaint);
+      textPainter.paint(
+        canvas,
+        Offset(x - textPainter.width / 2, 14 - textPainter.height / 2),
+      );
+    } finally {
+      textPainter.dispose();
+    }
   }
 
   Color _unplayedColor({required double overArtAlpha, required double plainAlpha}) {
@@ -540,7 +556,18 @@ class WaveformPainter extends CustomPainter {
     final slotWidth = size.width / bars.length;
     final barWidth = math.max(slotWidth - gap, 1.5);
     final primaryLight = Color.lerp(primaryColor, Colors.white, 0.32)!;
-    final playedPaint = Paint()..style = PaintingStyle.fill;
+    // Reuse a single vertical gradient shader across all played bars so Skia
+    // can batch draw calls instead of allocating hundreds of SkShaders/frame.
+    final playedPaint = Paint()
+      ..style = PaintingStyle.fill
+      ..shader = ui.Gradient.linear(
+        Offset(0, axisY - maxUp),
+        Offset(0, axisY - 0.6),
+        [
+          primaryLight.withValues(alpha: 0.94),
+          primaryColor.withValues(alpha: 0.88),
+        ],
+      );
     final solidPaint = Paint()..style = PaintingStyle.fill;
     final unplayedTop = _unplayedColor(overArtAlpha: 0.42, plainAlpha: 0.28);
     final unplayedBottom = _unplayedColor(overArtAlpha: 0.17, plainAlpha: 0.12);
@@ -563,14 +590,6 @@ class WaveformPainter extends CustomPainter {
       final topRadius = math.min(barWidth / 2, topRect.height / 2);
 
       if (played) {
-        playedPaint.shader = ui.Gradient.linear(
-          Offset(x, topRect.top),
-          Offset(x, topRect.bottom),
-          [
-            primaryLight.withValues(alpha: 0.94),
-            primaryColor.withValues(alpha: 0.88),
-          ],
-        );
         canvas.drawRRect(
           RRect.fromRectAndRadius(topRect, Radius.circular(topRadius)),
           playedPaint,
@@ -619,7 +638,19 @@ class WaveformPainter extends CustomPainter {
     final peakUnplayed = _unplayedColor(overArtAlpha: 0.18, plainAlpha: 0.13);
     final rmsUnplayed = _unplayedColor(overArtAlpha: 0.44, plainAlpha: 0.30);
     final solidPaint = Paint()..style = PaintingStyle.fill;
-    final corePaint = Paint()..style = PaintingStyle.fill;
+    // Reuse a single vertical gradient shader across all played core bars.
+    final corePaint = Paint()
+      ..style = PaintingStyle.fill
+      ..shader = ui.Gradient.linear(
+        Offset(0, midY - maxH),
+        Offset(0, midY + maxH),
+        [
+          primaryLight.withValues(alpha: 0.92),
+          primaryColor.withValues(alpha: 0.98),
+          primaryLight.withValues(alpha: 0.92),
+        ],
+        const [0.0, 0.5, 1.0],
+      );
 
     for (int i = 0; i < pairs.length; i++) {
       final x = (i + 0.5) * slotWidth;
@@ -639,16 +670,6 @@ class WaveformPainter extends CustomPainter {
       );
 
       if (played) {
-        corePaint.shader = ui.Gradient.linear(
-          Offset(x, midY - rh),
-          Offset(x, midY + rh),
-          [
-            primaryLight.withValues(alpha: 0.92),
-            primaryColor.withValues(alpha: 0.98),
-            primaryLight.withValues(alpha: 0.92),
-          ],
-          const [0.0, 0.5, 1.0],
-        );
         drawWaveformBar(
           canvas,
           centerX: x,
@@ -783,27 +804,46 @@ class WaveformPainter extends CustomPainter {
     final axisY = _axisY(size);
     final primaryLight = Color.lerp(primaryColor, Colors.white, 0.30)!;
 
-    // Warm vertical gradient glow fading cleanly at the top and bottom edges.
-    final glowPaint = Paint()
+    // Warm vertical gradient glow using layered strokes instead of MaskFilter.blur
+    // so playhead updates never trigger an offscreen Gaussian blur pass.
+    final outerGlowPaint = Paint()
       ..shader = ui.Gradient.linear(
         Offset(cursorX, topY),
         Offset(cursorX, bottomY),
         [
           primaryColor.withValues(alpha: 0.0),
-          primaryColor.withValues(alpha: 0.36),
-          primaryLight.withValues(alpha: 0.48),
-          primaryColor.withValues(alpha: 0.36),
+          primaryColor.withValues(alpha: 0.14),
+          primaryLight.withValues(alpha: 0.20),
+          primaryColor.withValues(alpha: 0.14),
           primaryColor.withValues(alpha: 0.0),
         ],
         const [0.0, 0.25, 0.5, 0.75, 1.0],
       )
-      ..strokeWidth = 5.5
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3.5);
-
+      ..strokeWidth = 9.0;
     canvas.drawLine(
       Offset(cursorX, topY),
       Offset(cursorX, bottomY),
-      glowPaint,
+      outerGlowPaint,
+    );
+
+    final innerGlowPaint = Paint()
+      ..shader = ui.Gradient.linear(
+        Offset(cursorX, topY),
+        Offset(cursorX, bottomY),
+        [
+          primaryColor.withValues(alpha: 0.0),
+          primaryColor.withValues(alpha: 0.30),
+          primaryLight.withValues(alpha: 0.42),
+          primaryColor.withValues(alpha: 0.30),
+          primaryColor.withValues(alpha: 0.0),
+        ],
+        const [0.0, 0.25, 0.5, 0.75, 1.0],
+      )
+      ..strokeWidth = 4.0;
+    canvas.drawLine(
+      Offset(cursorX, topY),
+      Offset(cursorX, bottomY),
+      innerGlowPaint,
     );
 
     // Tapered main cursor line.
@@ -914,9 +954,7 @@ class WaveformView extends StatefulWidget {
   State<WaveformView> createState() => _WaveformViewState();
 }
 
-class _WaveformViewState extends State<WaveformView>
-    with SingleTickerProviderStateMixin {
-  late AnimationController _glowController;
+class _WaveformViewState extends State<WaveformView> {
   _SectionDragState? _dragState;
   _LoopDragState? _loopDragState;
   String? _displayArtPath;
@@ -925,13 +963,21 @@ class _WaveformViewState extends State<WaveformView>
   double? _hoverFraction;
   bool _hoveringStyleButton = false;
 
-  /// Color filter giving album art a subtle saturation (1.24) and contrast
-  /// (1.05) lift so bright covers stay rich instead of looking muddy grey.
-  static const ColorFilter _artColorFilter = ColorFilter.matrix(<double>[
+  /// Color filters giving album art a subtle saturation (1.24) and contrast
+  /// (1.05) lift with opacity folded into the alpha row to avoid an extra
+  /// `Opacity` `saveLayer`.
+  static const ColorFilter _artFilterBottom = ColorFilter.matrix(<double>[
     1.248, -0.180, -0.018, 0, -6.375,
     -0.054, 1.122, -0.018, 0, -6.375,
     -0.054, -0.180, 1.284, 0, -6.375,
-    0, 0, 0, 1, 0,
+    0, 0, 0, 0.86, 0,
+  ]);
+
+  static const ColorFilter _artFilterSoft = ColorFilter.matrix(<double>[
+    1.248, -0.180, -0.018, 0, -6.375,
+    -0.054, 1.122, -0.018, 0, -6.375,
+    -0.054, -0.180, 1.284, 0, -6.375,
+    0, 0, 0, 0.56, 0,
   ]);
 
   static const double _handleHitRadius = 18.0;
@@ -942,10 +988,6 @@ class _WaveformViewState extends State<WaveformView>
   @override
   void initState() {
     super.initState();
-    _glowController = AnimationController(
-      vsync: this,
-      duration: const Duration(seconds: 2),
-    )..repeat(reverse: true);
     _refreshAlbumArt();
   }
 
@@ -982,7 +1024,7 @@ class _WaveformViewState extends State<WaveformView>
 
   @override
   void dispose() {
-    _glowController.dispose();
+    _artLoadGeneration++;
     super.dispose();
   }
 
@@ -1353,19 +1395,24 @@ class _WaveformViewState extends State<WaveformView>
             child: Stack(
               fit: StackFit.expand,
               children: [
-                // Album art background (high-res on demand, rich vignette & contrast scrim)
-                if (_displayArtPath != null) ...[
+                // Album art background + scrim isolated in a single RepaintBoundary
+                // so playhead updates never repaint the static cover or gradients.
+                if (_displayArtPath != null)
                   RepaintBoundary(
-                    child: _buildAlbumArtBackground(
-                      context,
-                      artPath: _displayArtPath!,
-                      style: widget.style,
+                    child: IgnorePointer(
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          _buildAlbumArtBackground(
+                            context,
+                            artPath: _displayArtPath!,
+                            style: widget.style,
+                          ),
+                          _buildAlbumArtScrim(context, style: widget.style),
+                        ],
+                      ),
                     ),
                   ),
-                  IgnorePointer(
-                    child: _buildAlbumArtScrim(context, style: widget.style),
-                  ),
-                ],
                 // Interactive waveform surface
                 MouseRegion(
                   cursor: isDragging
@@ -1393,28 +1440,30 @@ class _WaveformViewState extends State<WaveformView>
                     onPanStart: (d) => _handlePanStart(d, constraints),
                     onPanUpdate: (d) => _handlePanUpdate(d, constraints),
                     onPanEnd: _handlePanEnd,
-                    child: CustomPaint(
-                      painter: WaveformPainter(
-                        waveformData: widget.waveformData,
-                        progress: widget.progress,
-                        duration: widget.duration,
-                        sections: widget.sections,
-                        primaryColor: Theme.of(context).colorScheme.primary,
-                        mutedColor: context.colors.textMuted,
-                        inactiveColor: context.colors.waveformInactive,
-                        style: widget.style,
-                        hasAlbumArt: _displayArtPath != null,
-                        isDark: context.colors.isDark,
-                        loopStart: widget.loopStart,
-                        loopEnd: widget.loopEnd,
-                        loopEnabled: widget.loopEnabled,
-                        draggingSectionId: draggingSectionId,
-                        dragStartOverride: dragStartOverride,
-                        dragEndOverride: dragEndOverride,
-                        loopDragStartOverride: loopDragStartOverride,
-                        loopDragEndOverride: loopDragEndOverride,
+                    child: RepaintBoundary(
+                      child: CustomPaint(
+                        painter: WaveformPainter(
+                          waveformData: widget.waveformData,
+                          progress: widget.progress,
+                          duration: widget.duration,
+                          sections: widget.sections,
+                          primaryColor: Theme.of(context).colorScheme.primary,
+                          mutedColor: context.colors.textMuted,
+                          inactiveColor: context.colors.waveformInactive,
+                          style: widget.style,
+                          hasAlbumArt: _displayArtPath != null,
+                          isDark: context.colors.isDark,
+                          loopStart: widget.loopStart,
+                          loopEnd: widget.loopEnd,
+                          loopEnabled: widget.loopEnabled,
+                          draggingSectionId: draggingSectionId,
+                          dragStartOverride: dragStartOverride,
+                          dragEndOverride: dragEndOverride,
+                          loopDragStartOverride: loopDragStartOverride,
+                          loopDragEndOverride: loopDragEndOverride,
+                        ),
+                        size: Size(constraints.maxWidth, constraints.maxHeight),
                       ),
-                      size: Size(constraints.maxWidth, constraints.maxHeight),
                     ),
                   ),
                 ),
@@ -1539,31 +1588,21 @@ class _WaveformViewState extends State<WaveformView>
     required WaveformStyle style,
   }) {
     final isBottom = style == WaveformStyle.bottom;
-    final sigma = isBottom ? 1.4 : 5.5;
-    final opacity = isBottom ? 0.86 : 0.56;
-
+    // Decode at a smaller width and let the GPU bilinear sampler soften the
+    // image instead of stacking ImageFiltered(blur) + Opacity + ColorFiltered
+    // offscreen saveLayers (which exhaust VRAM during window/panel resizes).
     return ColoredBox(
       color: const Color(0xFF0D1117),
-      child: Opacity(
-        opacity: opacity,
-        child: ColorFiltered(
-          colorFilter: _artColorFilter,
-          child: ImageFiltered(
-            imageFilter: ui.ImageFilter.blur(
-              sigmaX: sigma,
-              sigmaY: sigma,
-              tileMode: ui.TileMode.clamp,
-            ),
-            child: Image.file(
-              File(artPath),
-              fit: BoxFit.cover,
-              alignment: Alignment.center,
-              cacheWidth: 900,
-              filterQuality: FilterQuality.medium,
-              gaplessPlayback: true,
-              errorBuilder: (_, _, _) => const SizedBox.shrink(),
-            ),
-          ),
+      child: ColorFiltered(
+        colorFilter: isBottom ? _artFilterBottom : _artFilterSoft,
+        child: Image.file(
+          File(artPath),
+          fit: BoxFit.cover,
+          alignment: Alignment.center,
+          cacheWidth: isBottom ? 720 : 220,
+          filterQuality: FilterQuality.medium,
+          gaplessPlayback: true,
+          errorBuilder: (_, _, _) => const SizedBox.shrink(),
         ),
       ),
     );

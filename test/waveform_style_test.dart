@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -307,5 +308,64 @@ void main() {
       expect(find.text('Shuffle'), findsNothing);
       expect(find.text('OFF'), findsNothing);
     });
+
+    testWidgets(
+      'WaveformView settles with no idle repeating ticker, no ImageFiltered blur, and isolates WaveformPainter in RepaintBoundary',
+      (tester) async {
+        final tmpDir = Directory.systemTemp.createTempSync('opentune_art_');
+        addTearDown(() => tmpDir.deleteSync(recursive: true));
+        // Minimal valid 1x1 PNG so File.existsSync() is true and album art mounts.
+        final artFile = File(p.join(tmpDir.path, 'cover.png'));
+        artFile.writeAsBytesSync(const <int>[
+          0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00,
+          0x0D, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00,
+          0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89,
+          0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63,
+          0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4,
+          0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60,
+          0x82,
+        ]);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ThemeData.dark(),
+            home: Scaffold(
+              body: SizedBox(
+                width: 400,
+                height: 200,
+                child: WaveformView(
+                  waveformData: generateDemoWaveform(60),
+                  progress: 0.4,
+                  duration: const Duration(minutes: 3),
+                  position: const Duration(seconds: 72),
+                  albumArtPath: artFile.path,
+                  style: WaveformStyle.classic,
+                ),
+              ),
+            ),
+          ),
+        );
+
+        // Previously an unused AnimationController..repeat() prevented settling.
+        await tester.pumpAndSettle(const Duration(milliseconds: 100));
+        expect(SchedulerBinding.instance.hasScheduledFrame, isFalse);
+
+        // Background cover must not stack an offscreen ImageFiltered blur layer.
+        expect(find.byType(ImageFiltered), findsNothing);
+
+        // WaveformPainter CustomPaint must be isolated inside a RepaintBoundary.
+        final waveformPaint = find.byWidgetPredicate(
+          (w) => w is CustomPaint && w.painter is WaveformPainter,
+        );
+        expect(waveformPaint, findsOneWidget);
+        expect(
+          find.ancestor(
+            of: waveformPaint,
+            matching: find.byType(RepaintBoundary),
+          ),
+          findsAtLeastNWidgets(1),
+        );
+      },
+    );
   });
 }
