@@ -18,6 +18,7 @@ import '../../providers/favorites_provider.dart';
 
 import '../../shared/metadata_actions.dart';
 import '../../shared/playlist_art_mosaic.dart';
+import '../../shared/scroll_to_top_button.dart';
 
 class PlaylistDetailScreen extends ConsumerStatefulWidget {
   final Playlist playlist;
@@ -50,17 +51,40 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
   bool _isLoading = true;
   bool _isSelectionMode = false;
   final Set<int> _selectedTrackIds = {};
+  final ScrollController _scrollController = ScrollController();
   final ScrollController _sortScrollController = ScrollController();
+  bool _showScrollToTop = false;
 
   @override
   void initState() {
     super.initState();
     _playlist = widget.playlist;
+    _scrollController.addListener(_onScroll);
     _loadTracks();
+  }
+
+  void _onScroll() {
+    if (!_scrollController.hasClients) return;
+    final shouldShow =
+        _scrollController.offset > ScrollToTopButton.defaultThreshold;
+    if (shouldShow != _showScrollToTop) {
+      setState(() => _showScrollToTop = shouldShow);
+    }
+  }
+
+  void _scrollToTop() {
+    if (!_scrollController.hasClients) return;
+    _scrollController.animateTo(
+      0,
+      duration: const Duration(milliseconds: 350),
+      curve: Curves.easeOutCubic,
+    );
   }
 
   @override
   void dispose() {
+    _scrollController.removeListener(_onScroll);
+    _scrollController.dispose();
     _sortScrollController.dispose();
     super.dispose();
   }
@@ -526,6 +550,7 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
         body: Stack(
           children: [
             CustomScrollView(
+              controller: _scrollController,
               slivers: [
                 // App bar — switches cleanly to a pinned selection bar while selecting
                 if (_isSelectionMode)
@@ -877,6 +902,18 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
             ),
             if (_isSelectionMode && _selectedTrackIds.isNotEmpty)
               _buildSelectionActionBar(),
+            AnimatedPositioned(
+              duration: const Duration(milliseconds: 180),
+              curve: Curves.easeOutCubic,
+              right: 24,
+              bottom: (!_isSelectionMode || _selectedTrackIds.isNotEmpty)
+                  ? 84
+                  : 20,
+              child: ScrollToTopButton(
+                visible: _showScrollToTop,
+                onPressed: _scrollToTop,
+              ),
+            ),
           ],
         ),
         floatingActionButton: _isSelectionMode

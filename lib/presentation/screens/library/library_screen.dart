@@ -18,6 +18,7 @@ import '../../providers/navigation_provider.dart';
 import '../../providers/favorites_provider.dart';
 import '../../shared/metadata_actions.dart';
 import '../../shared/playlist_art_mosaic.dart';
+import '../../shared/scroll_to_top_button.dart';
 import 'album_detail_screen.dart';
 import 'playlist_detail_screen.dart';
 import 'widgets/library_track_tile.dart';
@@ -41,6 +42,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
   int _playlistArtGeneration = 0;
   bool _isLoading = true;
   final TextEditingController _searchController = TextEditingController();
+  final ScrollController _scrollController = ScrollController();
+  bool _showScrollToTop = false;
   String _searchQuery = '';
   TrackSortField _sortField = TrackSortField.artist;
   bool _sortAscending = false;
@@ -213,8 +216,27 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       begin: Offset.zero,
       end: const Offset(-0.18, 0.0),
     ).animate(curved);
+    _scrollController.addListener(_onScroll);
     _loadGroupMode();
     _loadData();
+  }
+
+  void _onScroll() {
+    if (!_scrollController.hasClients) return;
+    final shouldShow =
+        _scrollController.offset > ScrollToTopButton.defaultThreshold;
+    if (shouldShow != _showScrollToTop) {
+      setState(() => _showScrollToTop = shouldShow);
+    }
+  }
+
+  void _scrollToTop() {
+    if (!_scrollController.hasClients) return;
+    _scrollController.animateTo(
+      0,
+      duration: const Duration(milliseconds: 350),
+      curve: Curves.easeOutCubic,
+    );
   }
 
   AlbumGroup? _findOpenedAlbum() {
@@ -274,13 +296,18 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
 
   @override
   void dispose() {
+    _scrollController.removeListener(_onScroll);
+    _scrollController.dispose();
     _albumTransitionController.dispose();
     _searchController.dispose();
     super.dispose();
   }
 
   Future<void> _loadData() async {
-    setState(() => _isLoading = true);
+    setState(() {
+      _isLoading = true;
+      _showScrollToTop = false;
+    });
     try {
       final playlists = await LocalDatabase.getAllPlaylists();
       final rawTracks = await LocalDatabase.getAllTracks();
@@ -536,6 +563,23 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
                                           !hasOpenedDetail &&
                                           _selectedTrackIds.isNotEmpty)
                                         _buildSelectionActionBar(),
+                                      AnimatedPositioned(
+                                        duration: const Duration(
+                                          milliseconds: 180,
+                                        ),
+                                        curve: Curves.easeOutCubic,
+                                        right: 20,
+                                        bottom: (!_isSelectionMode ||
+                                                _selectedTrackIds.isNotEmpty)
+                                            ? 84
+                                            : 20,
+                                        child: ScrollToTopButton(
+                                          visible:
+                                              _showScrollToTop &&
+                                              !hasOpenedDetail,
+                                          onPressed: _scrollToTop,
+                                        ),
+                                      ),
                                     ],
                                   ),
                           ),
@@ -862,6 +906,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     };
 
     return CustomScrollView(
+      controller: _scrollController,
       slivers: [
         // Unified mode switcher (Tracks | Albums | Playlists)
         SliverToBoxAdapter(
