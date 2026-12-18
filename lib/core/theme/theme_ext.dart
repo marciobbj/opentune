@@ -34,7 +34,7 @@ class ThemeColors {
   Color get waveformPlayed =>
       isDark ? AppColors.waveformPlayed : const Color(0xFF94A3B8);
   Color get waveformInactive =>
-      isDark ? AppColors.waveformInactive : const Color(0xFFE2E8F0);
+      isDark ? AppColors.waveformInactive : const Color(0xFF334155);
   Color get waveformCursor =>
       isDark ? AppColors.waveformCursor : const Color(0xFF0F172A);
 

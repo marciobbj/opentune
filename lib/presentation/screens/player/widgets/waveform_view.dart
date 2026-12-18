@@ -454,13 +454,33 @@ class WaveformPainter extends CustomPainter {
     }
   }
 
+  bool get _isLightSurface => !hasAlbumArt && !isDark;
+
+  /// Base ink used for the unplayed waveform and axis line. Falls back to
+  /// dark slate when rendering on a plain light surface with a pale
+  /// [inactiveColor] (e.g. `#E2E8F0` over `#F1F5F9`) so the wave stays legible.
+  Color get unplayedBaseColor {
+    if (!_isLightSurface) return Colors.white;
+    return inactiveColor.computeLuminance() > 0.35
+        ? const Color(0xFF334155)
+        : inactiveColor;
+  }
+
+  /// Lightens [primaryColor] on dark/album-art surfaces and slightly deepens it
+  /// on plain light surfaces so played strokes and highlights keep contrast.
+  Color _accentHighlight(double amount) => _isLightSurface
+      ? Color.lerp(primaryColor, Colors.black, amount * 0.45)!
+      : Color.lerp(primaryColor, Colors.white, amount)!;
+
   Color _unplayedColor({required double overArtAlpha, required double plainAlpha}) {
     if (hasAlbumArt || isDark) {
       return Colors.white.withValues(
         alpha: hasAlbumArt ? overArtAlpha : plainAlpha,
       );
     }
-    return inactiveColor.withValues(alpha: math.min(0.85, plainAlpha + 0.28));
+    return unplayedBaseColor.withValues(
+      alpha: math.min(0.85, plainAlpha + 0.08),
+    );
   }
 
   void _drawWaveform(Canvas canvas, Size size, double midY) {
@@ -555,7 +575,7 @@ class WaveformPainter extends CustomPainter {
 
     final slotWidth = size.width / bars.length;
     final barWidth = math.max(slotWidth - gap, 1.5);
-    final primaryLight = Color.lerp(primaryColor, Colors.white, 0.32)!;
+    final primaryLight = _accentHighlight(0.32);
     // Reuse a single vertical gradient shader across all played bars so Skia
     // can batch draw calls instead of allocating hundreds of SkShaders/frame.
     final playedPaint = Paint()
@@ -618,8 +638,9 @@ class WaveformPainter extends CustomPainter {
 
     if (drawAxisLine) {
       final axisPaint = Paint()
-        ..color = (hasAlbumArt || isDark ? Colors.white : inactiveColor)
-            .withValues(alpha: 0.12)
+        ..color = unplayedBaseColor.withValues(
+          alpha: _isLightSurface ? 0.20 : 0.12,
+        )
         ..strokeWidth = 0.8;
       canvas.drawLine(Offset(0, axisY), Offset(size.width, axisY), axisPaint);
     }
@@ -633,7 +654,7 @@ class WaveformPainter extends CustomPainter {
     final slotWidth = size.width / pairs.length;
     final barWidth = math.max(slotWidth - 1.6, 1.4);
     final maxH = size.height * 0.31;
-    final primaryLight = Color.lerp(primaryColor, Colors.white, 0.28)!;
+    final primaryLight = _accentHighlight(0.28);
     final peakPlayed = primaryLight.withValues(alpha: 0.34);
     final peakUnplayed = _unplayedColor(overArtAlpha: 0.18, plainAlpha: 0.13);
     final rmsUnplayed = _unplayedColor(overArtAlpha: 0.44, plainAlpha: 0.30);
@@ -738,7 +759,7 @@ class WaveformPainter extends CustomPainter {
     areaPath.lineTo(botPts.first.dx, botPts.first.dy);
     areaPath.close();
 
-    final primaryLight = Color.lerp(primaryColor, Colors.white, 0.30)!;
+    final primaryLight = _accentHighlight(0.30);
     final splitX = (progress.clamp(0.0, 1.0)) * size.width;
 
     void paintClipped(Rect clip, Shader fillShader, Color strokeColor) {
@@ -772,14 +793,18 @@ class WaveformPainter extends CustomPainter {
       const [0.0, 0.5, 1.0],
     );
 
-    final unplayedBase = (hasAlbumArt || isDark) ? Colors.white : inactiveColor;
+    final unplayedBase = unplayedBaseColor;
     final unplayedShader = ui.Gradient.linear(
       Offset(0, midY - maxH),
       Offset(0, midY + maxH),
       [
-        unplayedBase.withValues(alpha: hasAlbumArt ? 0.24 : 0.18),
-        unplayedBase.withValues(alpha: 0.05),
-        unplayedBase.withValues(alpha: hasAlbumArt ? 0.24 : 0.18),
+        unplayedBase.withValues(
+          alpha: hasAlbumArt ? 0.24 : (_isLightSurface ? 0.22 : 0.18),
+        ),
+        unplayedBase.withValues(alpha: _isLightSurface ? 0.08 : 0.05),
+        unplayedBase.withValues(
+          alpha: hasAlbumArt ? 0.24 : (_isLightSurface ? 0.22 : 0.18),
+        ),
       ],
       const [0.0, 0.5, 1.0],
     );
@@ -792,7 +817,9 @@ class WaveformPainter extends CustomPainter {
     paintClipped(
       Rect.fromLTRB(splitX, 0, size.width, size.height),
       unplayedShader,
-      unplayedBase.withValues(alpha: hasAlbumArt ? 0.46 : 0.34),
+      unplayedBase.withValues(
+        alpha: hasAlbumArt ? 0.46 : (_isLightSurface ? 0.45 : 0.34),
+      ),
     );
   }
 
@@ -802,7 +829,7 @@ class WaveformPainter extends CustomPainter {
     final topY = compact ? size.height * 0.46 : 4.0;
     final bottomY = size.height - 4.0;
     final axisY = _axisY(size);
-    final primaryLight = Color.lerp(primaryColor, Colors.white, 0.30)!;
+    final primaryLight = _accentHighlight(0.30);
 
     // Warm vertical gradient glow using layered strokes instead of MaskFilter.blur
     // so playhead updates never trigger an offscreen Gaussian blur pass.
@@ -889,6 +916,8 @@ class WaveformPainter extends CustomPainter {
         old.waveformData != waveformData ||
         old.sections != sections ||
         old.primaryColor != primaryColor ||
+        old.mutedColor != mutedColor ||
+        old.inactiveColor != inactiveColor ||
         old.style != style ||
         old.hasAlbumArt != hasAlbumArt ||
         old.isDark != isDark ||
