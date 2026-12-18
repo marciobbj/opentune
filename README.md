@@ -81,4 +81,10 @@ To build OpenTune from the source code, follow these steps:
 
 ### Contribute
 
-If you want to collaborate just fill a PR, send the details of the feature or change you have implemented and let me know how to test it. 
+If you want to collaborate just fill a PR, send the details of the feature or change you have implemented and let me know how to test it.
+
+### License
+
+Copyright (C) 2026 Marcio Bernardes.
+
+This project is licensed under the GNU General Public License v3.0 — see the [LICENSE](LICENSE) file for details.
