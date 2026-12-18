@@ -179,35 +179,78 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       'Choose light, dark, or system default',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
-                    trailing: DropdownButton<ThemeMode>(
-                      value: themeMode,
-                      dropdownColor: Theme.of(context).cardTheme.color,
-                      underline: const SizedBox(),
-                      icon: Icon(
-                        Icons.arrow_drop_down_rounded,
-                        color: Theme.of(context).iconTheme.color,
+                    trailing: Material(
+                      color: context.colors.bgDark,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        side: BorderSide(
+                          color: context.colors.surfaceBorder,
+                          width: 1,
+                        ),
                       ),
-                      items: const [
-                        DropdownMenuItem(
-                          value: ThemeMode.system,
-                          child: Text('System'),
+                      clipBehavior: Clip.antiAlias,
+                      child: DropdownButtonHideUnderline(
+                        child: DropdownButton<ThemeMode>(
+                          value: themeMode,
+                          isDense: true,
+                          dropdownColor: context.colors.bgElevated,
+                          focusColor: Colors.transparent,
+                          borderRadius: BorderRadius.circular(10),
+                          elevation: 4,
+                          padding: const EdgeInsets.only(
+                            left: 12,
+                            right: 8,
+                            top: 7,
+                            bottom: 7,
+                          ),
+                          style: TextStyle(
+                            color: context.colors.textPrimary,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w500,
+                          ),
+                          icon: Padding(
+                            padding: const EdgeInsets.only(left: 6),
+                            child: Icon(
+                              Icons.keyboard_arrow_down_rounded,
+                              size: 18,
+                              color: context.colors.textSecondary,
+                            ),
+                          ),
+                          selectedItemBuilder: (context) => const [
+                            Text('System'),
+                            Text('Light'),
+                            Text('Dark'),
+                          ],
+                          items: [
+                            for (final entry in const [
+                              (ThemeMode.system, 'System'),
+                              (ThemeMode.light, 'Light'),
+                              (ThemeMode.dark, 'Dark'),
+                            ])
+                              DropdownMenuItem(
+                                value: entry.$1,
+                                child: Text(
+                                  entry.$2,
+                                  style: TextStyle(
+                                    color: themeMode == entry.$1
+                                        ? currentColor
+                                        : context.colors.textPrimary,
+                                    fontWeight: themeMode == entry.$1
+                                        ? FontWeight.w600
+                                        : FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                          ],
+                          onChanged: (mode) {
+                            if (mode != null) {
+                              ref
+                                  .read(settingsProvider.notifier)
+                                  .setThemeMode(mode);
+                            }
+                          },
                         ),
-                        DropdownMenuItem(
-                          value: ThemeMode.light,
-                          child: Text('Light'),
-                        ),
-                        DropdownMenuItem(
-                          value: ThemeMode.dark,
-                          child: Text('Dark'),
-                        ),
-                      ],
-                      onChanged: (mode) {
-                        if (mode != null) {
-                          ref
-                              .read(settingsProvider.notifier)
-                              .setThemeMode(mode);
-                        }
-                      },
+                      ),
                     ),
                   ),
                   Divider(
