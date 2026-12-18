@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:math' show Random;
 import 'dart:ui';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -930,9 +931,36 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
     }
   }
 
+  @visibleForTesting
+  static bool shouldClearLoopAfterDeletingSection({
+    required Section? deletedSection,
+    required TrackSettings settings,
+    required List<Section> remainingSections,
+  }) {
+    if (deletedSection == null || !settings.hasLoop) return false;
+    final matchedDeleted =
+        settings.loopStart == deletedSection.startTime &&
+        settings.loopEnd == deletedSection.endTime;
+    if (!matchedDeleted) return false;
+    return !remainingSections.any(
+      (s) =>
+          s.startTime == deletedSection.startTime &&
+          s.endTime == deletedSection.endTime,
+    );
+  }
+
   Future<void> deleteSection(int sectionId) async {
+    final deleted = state.sections.where((s) => s.id == sectionId).firstOrNull;
     await LocalDatabase.deleteSection(sectionId);
     await _reloadSections();
+
+    if (shouldClearLoopAfterDeletingSection(
+      deletedSection: deleted,
+      settings: state.settings,
+      remainingSections: state.sections,
+    )) {
+      clearLoop();
+    }
   }
 
   Future<void> _reloadSections() async {

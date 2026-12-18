@@ -1385,6 +1385,12 @@ class _WaveformViewState extends State<WaveformView> {
           decoration: BoxDecoration(
             color: context.colors.bgDark,
             borderRadius: BorderRadius.circular(12),
+          ),
+          // Paint the 0.5px border in foregroundDecoration so it does not inset
+          // the waveform CustomPaint by 0.5px relative to TopBar's timeline and
+          // this widget's own tap/drag coordinates.
+          foregroundDecoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
             border: Border.all(
               color: context.colors.surfaceBorder.withValues(alpha: 0.4),
               width: 0.5,

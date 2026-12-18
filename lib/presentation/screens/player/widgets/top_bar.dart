@@ -18,8 +18,11 @@ class TopBar extends StatelessWidget {
   final bool isQueueOpen;
   final int queueCount;
   final bool hasTrack;
+  final ValueChanged<Section>? onSectionTap;
   final ValueChanged<Section>? onSectionUpdated;
   final ValueChanged<Section?>? onSectionDragging;
+  final ValueChanged<Duration>? onSeek;
+  final Widget? timelineProgress;
   final Section? draggingSection;
 
   const TopBar({
@@ -38,8 +41,11 @@ class TopBar extends StatelessWidget {
     this.isQueueOpen = false,
     this.hasTrack = false,
     this.queueCount = 0,
+    this.onSectionTap,
     this.onSectionUpdated,
     this.onSectionDragging,
+    this.onSeek,
+    this.timelineProgress,
     this.draggingSection,
   });
 
@@ -199,17 +205,24 @@ class TopBar extends StatelessWidget {
 
           const SizedBox(height: 8),
 
-          // Section markers timeline
+          // Section markers timeline — extra 4px horizontal padding matches
+          // WaveformView's 16px inset (12px TopBar padding + 4px = 16px).
           if (sections.isNotEmpty)
-            SizedBox(
-              height: 28,
-              child: _SectionTimeline(
-                sections: sections,
-                duration: duration,
-                position: position,
-                onSectionUpdated: onSectionUpdated,
-                onSectionDragging: onSectionDragging,
-                draggingSection: draggingSection,
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: SizedBox(
+                height: 28,
+                child: _SectionTimeline(
+                  sections: sections,
+                  duration: duration,
+                  position: position,
+                  onSectionTap: onSectionTap,
+                  onSectionUpdated: onSectionUpdated,
+                  onSectionDragging: onSectionDragging,
+                  onSeek: onSeek,
+                  timelineProgress: timelineProgress,
+                  draggingSection: draggingSection,
+                ),
               ),
             ),
         ],
@@ -222,16 +235,22 @@ class _SectionTimeline extends StatefulWidget {
   final List<Section> sections;
   final Duration duration;
   final Duration position;
+  final ValueChanged<Section>? onSectionTap;
   final ValueChanged<Section>? onSectionUpdated;
   final ValueChanged<Section?>? onSectionDragging;
+  final ValueChanged<Duration>? onSeek;
+  final Widget? timelineProgress;
   final Section? draggingSection;
 
   const _SectionTimeline({
     required this.sections,
     required this.duration,
     required this.position,
+    this.onSectionTap,
     this.onSectionUpdated,
     this.onSectionDragging,
+    this.onSeek,
+    this.timelineProgress,
     this.draggingSection,
   });
 
@@ -254,20 +273,37 @@ class _SectionTimelineState extends State<_SectionTimeline> {
         final totalMs = widget.duration.inMilliseconds.toDouble();
         final width = constraints.maxWidth;
 
-        return Stack(
-          clipBehavior: Clip.none,
-          children: [
-            // Background bar
-            Container(
-              height: 3,
-              margin: const EdgeInsets.only(top: 12),
-              decoration: BoxDecoration(
-                color: context.colors.surfaceBorder.withValues(alpha: 0.3),
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
+        return MouseRegion(
+          cursor: widget.onSeek != null
+              ? SystemMouseCursors.click
+              : MouseCursor.defer,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTapUp: widget.onSeek != null && width > 0
+                ? (details) {
+                    final frac = (details.localPosition.dx / width).clamp(
+                      0.0,
+                      1.0,
+                    );
+                    widget.onSeek!(
+                      Duration(milliseconds: (frac * totalMs).round()),
+                    );
+                  }
+                : null,
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                // Background bar
+                Container(
+                  height: 3,
+                  margin: const EdgeInsets.only(top: 12),
+                  decoration: BoxDecoration(
+                    color: context.colors.surfaceBorder.withValues(alpha: 0.3),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
 
-            // Section blocks
+                // Section blocks
             ...widget.sections.map((section) {
               final isLocalDrag =
                   _draggingSection != null &&
@@ -313,8 +349,16 @@ class _SectionTimelineState extends State<_SectionTimeline> {
               return Positioned(
                 left: startX,
                 top: 0,
-                child: GestureDetector(
-                  onHorizontalDragStart: widget.onSectionUpdated != null
+                child: MouseRegion(
+                  cursor: (widget.onSectionTap != null ||
+                          widget.onSectionUpdated != null)
+                      ? SystemMouseCursors.click
+                      : MouseCursor.defer,
+                  child: GestureDetector(
+                    onTap: widget.onSectionTap != null
+                        ? () => widget.onSectionTap!(section)
+                        : null,
+                    onHorizontalDragStart: widget.onSectionUpdated != null
                       ? (details) {
                           setState(() {
                             _draggingSection = section;
@@ -333,11 +377,15 @@ class _SectionTimelineState extends State<_SectionTimeline> {
                               section.startTime.inMilliseconds;
                           final sectionW = (sectionMs / totalMs) * width;
                           // New left = constrained to [0, width - sectionW]
+                          final maxOffset = (width - sectionW).clamp(
+                            0.0,
+                            width,
+                          );
                           final newOffsetX =
                               (details.globalPosition.dx -
                                       _dragAnchorX -
                                       _getTimelineGlobalLeft(context))
-                                  .clamp(0.0, width - sectionW);
+                                  .clamp(0.0, maxOffset);
                           setState(() {
                             _dragOffsetX = newOffsetX;
                           });
@@ -411,13 +459,22 @@ class _SectionTimelineState extends State<_SectionTimeline> {
                         fontWeight: FontWeight.w600,
                         letterSpacing: 0.3,
                       ),
-                      overflow: TextOverflow.ellipsis,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
                   ),
                 ),
               );
             }),
-          ],
+
+                // Live playback progress fill + playhead cursor overlay
+                if (widget.timelineProgress != null)
+                  Positioned.fill(
+                    child: IgnorePointer(child: widget.timelineProgress!),
+                  ),
+              ],
+            ),
+          ),
         );
       },
     );
