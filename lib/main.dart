@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:just_audio_media_kit/just_audio_media_kit.dart';
@@ -89,6 +90,20 @@ void main() async {
           mprisService?.dispose();
           container.dispose();
         },
+        // On Linux, after all state is flushed, exit directly via the native
+        // runner (_exit) instead of calling windowManager.destroy(), avoiding
+        // Flutter Linux embedder's FlTaskRunner teardown use-after-free.
+        finishClose: Platform.isLinux
+            ? () async {
+                try {
+                  await const MethodChannel(
+                    'opentune/lifecycle',
+                  ).invokeMethod<void>('terminate');
+                } catch (_) {
+                  await windowManager.destroy();
+                }
+              }
+            : null,
       ),
     );
   }

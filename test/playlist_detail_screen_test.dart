@@ -11,6 +11,7 @@ import 'package:opentune/domain/entities/playlist.dart';
 import 'package:opentune/domain/entities/track.dart';
 import 'package:opentune/presentation/providers/favorites_provider.dart';
 import 'package:opentune/presentation/screens/library/playlist_detail_screen.dart';
+import 'package:opentune/presentation/shared/playlist_art_mosaic.dart';
 
 // Valid 1x1 transparent PNG
 final _tinyPngBytes = base64Decode(
@@ -113,11 +114,49 @@ void main() {
       expect(find.text('Track With Cover'), findsOneWidget);
       expect(find.text('Track Without Cover'), findsOneWidget);
 
-      // Track with album art renders an Image widget
-      expect(find.byType(Image), findsOneWidget);
+      // Track with album art renders an Image widget (plus one inside the full-bleed banner)
+      expect(find.byType(PlaylistArtMosaic), findsOneWidget);
+      expect(find.byType(Image), findsNWidgets(2));
       // Track without album art renders the fallback music note icon inside the tile
-      // (in addition to the track count header icon)
-      expect(find.byIcon(Icons.music_note_rounded), findsNWidgets(2));
+      expect(find.byIcon(Icons.music_note_rounded), findsOneWidget);
+      // Banner shows eyebrow label, track count, and formatted total duration
+      expect(find.text('PLAYLIST'), findsOneWidget);
+      expect(find.text('2 tracks \u00b7 7m'), findsOneWidget);
+      expect(find.byIcon(Icons.folder_rounded), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'uses dark ink text and back button over playlist banner in light mode',
+    (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            favoritesProvider.overrideWith((ref) => _FakeFavoritesNotifier()),
+          ],
+          child: MaterialApp(
+            theme: ThemeData.light(useMaterial3: true),
+            home: PlaylistDetailScreen(playlist: seededPlaylist),
+          ),
+        ),
+      );
+
+      for (var i = 0; i < 20; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
+        await tester.pump();
+        if (find.text('Track With Cover').evaluate().isNotEmpty) {
+          break;
+        }
+      }
+      await tester.pumpAndSettle();
+
+      final titleWidget = tester.widget<Text>(find.text('Rehearsal Set').first);
+      expect(titleWidget.style?.color, const Color(0xFF0F172A));
+
+      final backIcon = tester.widget<Icon>(find.byIcon(Icons.arrow_back_rounded));
+      expect(backIcon.color, const Color(0xFF0F172A));
     },
   );
 

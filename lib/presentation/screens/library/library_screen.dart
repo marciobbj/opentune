@@ -16,7 +16,9 @@ import '../../../domain/entities/track.dart';
 import '../../providers/player_provider.dart';
 import '../../providers/navigation_provider.dart';
 import '../../providers/favorites_provider.dart';
-import '../../shared/edit_track_dialog.dart';
+import '../../shared/metadata_actions.dart';
+import '../../shared/playlist_art_mosaic.dart';
+import '../../shared/scroll_to_top_button.dart';
 import 'album_detail_screen.dart';
 import 'playlist_detail_screen.dart';
 import 'widgets/library_track_tile.dart';
@@ -40,6 +42,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
   int _playlistArtGeneration = 0;
   bool _isLoading = true;
   final TextEditingController _searchController = TextEditingController();
+  final ScrollController _scrollController = ScrollController();
+  bool _showScrollToTop = false;
   String _searchQuery = '';
   TrackSortField _sortField = TrackSortField.artist;
   bool _sortAscending = false;
@@ -109,85 +113,171 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     return source.where((t) => _selectedTrackIds.contains(t.id)).toList();
   }
 
-  List<Track> get _filteredTracks {
-    var tracks = List<Track>.from(_allTracks);
+  // Self-validating caches so build() never re-sorts/re-groups 1000+ tracks
+  // on unrelated state changes (e.g. scroll-to-top toggle, favorites, hover).
+  List<Track>? _cachedFilteredTracks;
+  List<Track>? _filteredTracksSource;
+  String? _filteredTracksQuery;
+  TrackSortField? _filteredTracksSortField;
+  bool? _filteredTracksSortAsc;
 
-    // Filter by search query
-    if (_searchQuery.isNotEmpty) {
-      final q = _searchQuery.toLowerCase();
-      tracks = tracks
-          .where(
-            (t) =>
-                t.title.toLowerCase().contains(q) ||
-                t.artist.toLowerCase().contains(q) ||
-                t.album.toLowerCase().contains(q),
-          )
-          .toList();
+  List<AlbumGroup>? _cachedAllAlbums;
+  List<Track>? _allAlbumsSource;
+  AlbumSortField? _allAlbumsSortField;
+  bool? _allAlbumsSortAsc;
+
+  List<AlbumGroup>? _cachedFilteredAlbums;
+  List<Track>? _filteredAlbumsSource;
+  AlbumSortField? _filteredAlbumsSortField;
+  bool? _filteredAlbumsSortAsc;
+
+  List<Playlist>? _cachedFilteredPlaylists;
+  List<Playlist>? _filteredPlaylistsSource;
+  String? _filteredPlaylistsQuery;
+  PlaylistListSortField? _filteredPlaylistsSortField;
+  bool? _filteredPlaylistsSortAsc;
+
+  List<Track> get _filteredTracks {
+    if (_cachedFilteredTracks != null &&
+        identical(_filteredTracksSource, _allTracks) &&
+        _filteredTracksQuery == _searchQuery &&
+        _filteredTracksSortField == _sortField &&
+        _filteredTracksSortAsc == _sortAscending) {
+      return _cachedFilteredTracks!;
     }
 
-    // Sort
-    tracks.sort((a, b) {
-      int cmp;
-      switch (_sortField) {
-        case TrackSortField.title:
-          cmp = a.title.toLowerCase().compareTo(b.title.toLowerCase());
-        case TrackSortField.artist:
-          cmp = a.artist.toLowerCase().compareTo(b.artist.toLowerCase());
-        case TrackSortField.album:
-          cmp = a.album.toLowerCase().compareTo(b.album.toLowerCase());
-        case TrackSortField.dateAdded:
-          cmp = a.createdAt.compareTo(b.createdAt);
-      }
-      return _sortAscending ? cmp : -cmp;
-    });
+    Iterable<Track> source = _allTracks;
+    if (_searchQuery.isNotEmpty) {
+      final q = _searchQuery.toLowerCase();
+      source = _allTracks.where(
+        (t) =>
+            t.title.toLowerCase().contains(q) ||
+            t.artist.toLowerCase().contains(q) ||
+            t.album.toLowerCase().contains(q),
+      );
+    }
 
+    final List<Track> tracks;
+    if (_sortField == TrackSortField.dateAdded) {
+      tracks = source.toList();
+      tracks.sort((a, b) {
+        final cmp = a.createdAt.compareTo(b.createdAt);
+        return _sortAscending ? cmp : -cmp;
+      });
+    } else {
+      // Precompute lowercase sort key once per track instead of O(N log N) times.
+      final keyed = source.map((t) {
+        final key = switch (_sortField) {
+          TrackSortField.title => t.title.toLowerCase(),
+          TrackSortField.artist => t.artist.toLowerCase(),
+          TrackSortField.album => t.album.toLowerCase(),
+          TrackSortField.dateAdded => '',
+        };
+        return (track: t, key: key);
+      }).toList();
+      keyed.sort((a, b) {
+        final cmp = a.key.compareTo(b.key);
+        return _sortAscending ? cmp : -cmp;
+      });
+      tracks = keyed.map((e) => e.track).toList(growable: false);
+    }
+
+    _cachedFilteredTracks = tracks;
+    _filteredTracksSource = _allTracks;
+    _filteredTracksQuery = _searchQuery;
+    _filteredTracksSortField = _sortField;
+    _filteredTracksSortAsc = _sortAscending;
     return tracks;
   }
 
-  List<AlbumGroup> get _allAlbums => AlbumGroup.groupTracks(
-    _allTracks,
-    sortField: _albumSortField,
-    ascending: _albumSortAscending,
-  );
+  List<AlbumGroup> get _allAlbums {
+    if (_cachedAllAlbums != null &&
+        identical(_allAlbumsSource, _allTracks) &&
+        _allAlbumsSortField == _albumSortField &&
+        _allAlbumsSortAsc == _albumSortAscending) {
+      return _cachedAllAlbums!;
+    }
+    final albums = AlbumGroup.groupTracks(
+      _allTracks,
+      sortField: _albumSortField,
+      ascending: _albumSortAscending,
+    );
+    _cachedAllAlbums = albums;
+    _allAlbumsSource = _allTracks;
+    _allAlbumsSortField = _albumSortField;
+    _allAlbumsSortAsc = _albumSortAscending;
+    return albums;
+  }
+
+  List<AlbumGroup> _filteredAlbumsFor(List<Track> filteredTracks) {
+    if (_searchQuery.isEmpty) return _allAlbums;
+    if (_cachedFilteredAlbums != null &&
+        identical(_filteredAlbumsSource, filteredTracks) &&
+        _filteredAlbumsSortField == _albumSortField &&
+        _filteredAlbumsSortAsc == _albumSortAscending) {
+      return _cachedFilteredAlbums!;
+    }
+    final albums = AlbumGroup.groupTracks(
+      filteredTracks,
+      sortField: _albumSortField,
+      ascending: _albumSortAscending,
+    );
+    _cachedFilteredAlbums = albums;
+    _filteredAlbumsSource = filteredTracks;
+    _filteredAlbumsSortField = _albumSortField;
+    _filteredAlbumsSortAsc = _albumSortAscending;
+    return albums;
+  }
 
   List<Playlist> get _filteredPlaylists {
-    var list = List<Playlist>.from(_playlists);
-    if (_searchQuery.isNotEmpty) {
-      final q = _searchQuery.toLowerCase();
-      list = list
-          .where(
-            (p) =>
-                p.name.toLowerCase().contains(q) ||
-                p.description.toLowerCase().contains(q),
-          )
-          .toList();
+    if (_cachedFilteredPlaylists != null &&
+        identical(_filteredPlaylistsSource, _playlists) &&
+        _filteredPlaylistsQuery == _searchQuery &&
+        _filteredPlaylistsSortField == _playlistSortField &&
+        _filteredPlaylistsSortAsc == _playlistSortAscending) {
+      return _cachedFilteredPlaylists!;
     }
 
-    list.sort((a, b) {
+    Iterable<Playlist> source = _playlists;
+    if (_searchQuery.isNotEmpty) {
+      final q = _searchQuery.toLowerCase();
+      source = _playlists.where(
+        (p) =>
+            p.name.toLowerCase().contains(q) ||
+            p.description.toLowerCase().contains(q),
+      );
+    }
+
+    final keyed = source
+        .map((p) => (playlist: p, lowerName: p.name.toLowerCase()))
+        .toList();
+    keyed.sort((a, b) {
       // Keep Favorites pinned at the top of the playlists list
-      if (a.isFavorites != b.isFavorites) {
-        return a.isFavorites ? -1 : 1;
+      if (a.playlist.isFavorites != b.playlist.isFavorites) {
+        return a.playlist.isFavorites ? -1 : 1;
       }
 
       int cmp;
       switch (_playlistSortField) {
         case PlaylistListSortField.recent:
-          cmp = a.updatedAt.compareTo(b.updatedAt);
-          if (cmp == 0) {
-            cmp = a.name.toLowerCase().compareTo(b.name.toLowerCase());
-          }
+          cmp = a.playlist.updatedAt.compareTo(b.playlist.updatedAt);
+          if (cmp == 0) cmp = a.lowerName.compareTo(b.lowerName);
         case PlaylistListSortField.title:
-          cmp = a.name.toLowerCase().compareTo(b.name.toLowerCase());
+          cmp = a.lowerName.compareTo(b.lowerName);
         case PlaylistListSortField.trackCount:
-          cmp = a.trackIds.length.compareTo(b.trackIds.length);
-          if (cmp == 0) {
-            cmp = a.name.toLowerCase().compareTo(b.name.toLowerCase());
-          }
+          cmp = a.playlist.trackIds.length.compareTo(b.playlist.trackIds.length);
+          if (cmp == 0) cmp = a.lowerName.compareTo(b.lowerName);
       }
 
       return _playlistSortAscending ? cmp : -cmp;
     });
 
+    final list = keyed.map((e) => e.playlist).toList(growable: false);
+    _cachedFilteredPlaylists = list;
+    _filteredPlaylistsSource = _playlists;
+    _filteredPlaylistsQuery = _searchQuery;
+    _filteredPlaylistsSortField = _playlistSortField;
+    _filteredPlaylistsSortAsc = _playlistSortAscending;
     return list;
   }
 
@@ -212,8 +302,27 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       begin: Offset.zero,
       end: const Offset(-0.18, 0.0),
     ).animate(curved);
+    _scrollController.addListener(_onScroll);
     _loadGroupMode();
     _loadData();
+  }
+
+  void _onScroll() {
+    if (!_scrollController.hasClients) return;
+    final shouldShow =
+        _scrollController.offset > ScrollToTopButton.defaultThreshold;
+    if (shouldShow != _showScrollToTop) {
+      setState(() => _showScrollToTop = shouldShow);
+    }
+  }
+
+  void _scrollToTop() {
+    if (!_scrollController.hasClients) return;
+    _scrollController.animateTo(
+      0,
+      duration: const Duration(milliseconds: 350),
+      curve: Curves.easeOutCubic,
+    );
   }
 
   AlbumGroup? _findOpenedAlbum() {
@@ -273,13 +382,18 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
 
   @override
   void dispose() {
+    _scrollController.removeListener(_onScroll);
+    _scrollController.dispose();
     _albumTransitionController.dispose();
     _searchController.dispose();
     super.dispose();
   }
 
   Future<void> _loadData() async {
-    setState(() => _isLoading = true);
+    setState(() {
+      _isLoading = true;
+      _showScrollToTop = false;
+    });
     try {
       final playlists = await LocalDatabase.getAllPlaylists();
       final rawTracks = await LocalDatabase.getAllTracks();
@@ -416,290 +530,22 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
   }
 
   Future<void> _editTrackMetadata(Track track) async {
-    final updatedTrack = await showDialog<Track>(
+    await editTrackMetadataFlow(
       context: context,
-      builder: (ctx) => EditTrackDialog(track: track),
+      ref: ref,
+      track: track,
+      onReload: _loadData,
     );
-
-    if (updatedTrack != null) {
-      await LocalDatabase.updateTrack(updatedTrack);
-      await _loadData();
-      ref
-          .read(playerProvider.notifier)
-          .updateCurrentTrackMetadata(updatedTrack);
-
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Track updated'),
-            backgroundColor: context.colors.success,
-          ),
-        );
-      }
-    }
   }
 
   Future<void> _copyMetadataFromTrack(Track targetTrack) async {
-    final searchController = TextEditingController();
-    final otherTracks = _allTracks
-        .where((t) => t.id != targetTrack.id)
-        .toList();
-    var filtered = List<Track>.from(otherTracks);
-    final fields = {'title': false, 'artist': true, 'album': true};
-
-    final result = await showDialog<Map<String, dynamic>>(
+    await copyMetadataFromTrackFlow(
       context: context,
-      builder: (ctx) {
-        return StatefulBuilder(
-          builder: (ctx, setDialogState) {
-            return AlertDialog(
-              backgroundColor: context.colors.bgCard,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(16),
-              ),
-              title: Text(
-                'Copy metadata to "${targetTrack.title}"',
-                style: TextStyle(
-                  color: context.colors.textPrimary,
-                  fontWeight: FontWeight.w600,
-                  fontSize: 16,
-                ),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
-              content: SizedBox(
-                width: 400,
-                height: 420,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // Field selection
-                    Text(
-                      'Fields to copy:',
-                      style: TextStyle(
-                        color: context.colors.textMuted,
-                        fontSize: 13,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 4,
-                      children: fields.keys.map((field) {
-                        final checked = fields[field]!;
-                        final label =
-                            field[0].toUpperCase() + field.substring(1);
-                        return FilterChip(
-                          selected: checked,
-                          label: Text(
-                            label,
-                            style: TextStyle(
-                              color: checked
-                                  ? context.colors.bgDarkest
-                                  : context.colors.textSecondary,
-                              fontSize: 12,
-                              fontWeight: checked
-                                  ? FontWeight.w600
-                                  : FontWeight.w400,
-                            ),
-                          ),
-                          selectedColor: Theme.of(context).colorScheme.primary,
-                          backgroundColor: context.colors.bgDark,
-                          checkmarkColor: context.colors.bgDarkest,
-                          side: BorderSide(
-                            color: checked
-                                ? Theme.of(context).colorScheme.primary
-                                : context.colors.surfaceBorder.withValues(
-                                    alpha: 0.3,
-                                  ),
-                          ),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          onSelected: (v) {
-                            setDialogState(() => fields[field] = v);
-                          },
-                        );
-                      }).toList(),
-                    ),
-                    const SizedBox(height: 14),
-                    // Search
-                    Text(
-                      'Select source track:',
-                      style: TextStyle(
-                        color: context.colors.textMuted,
-                        fontSize: 13,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    TextField(
-                      controller: searchController,
-                      style: TextStyle(
-                        color: context.colors.textPrimary,
-                        fontSize: 14,
-                      ),
-                      decoration: InputDecoration(
-                        hintText: 'Search tracks...',
-                        hintStyle: TextStyle(
-                          color: context.colors.textMuted.withValues(
-                            alpha: 0.5,
-                          ),
-                        ),
-                        prefixIcon: Icon(
-                          Icons.search_rounded,
-                          color: context.colors.textMuted,
-                          size: 20,
-                        ),
-                        suffixIcon: searchController.text.isNotEmpty
-                            ? GestureDetector(
-                                onTap: () {
-                                  setDialogState(() {
-                                    searchController.clear();
-                                    filtered = List<Track>.from(otherTracks);
-                                  });
-                                },
-                                child: Icon(
-                                  Icons.close_rounded,
-                                  color: context.colors.textMuted,
-                                  size: 18,
-                                ),
-                              )
-                            : null,
-                        filled: true,
-                        fillColor: context.colors.bgDark,
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 10,
-                        ),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(10),
-                          borderSide: BorderSide.none,
-                        ),
-                      ),
-                      onChanged: (query) {
-                        setDialogState(() {
-                          final q = query.toLowerCase();
-                          filtered = otherTracks
-                              .where(
-                                (t) =>
-                                    t.title.toLowerCase().contains(q) ||
-                                    t.artist.toLowerCase().contains(q),
-                              )
-                              .toList();
-                        });
-                      },
-                    ),
-                    const SizedBox(height: 12),
-                    // Track list
-                    Expanded(
-                      child: filtered.isEmpty
-                          ? Center(
-                              child: Text(
-                                'No tracks found',
-                                style: TextStyle(
-                                  color: context.colors.textMuted,
-                                  fontSize: 13,
-                                ),
-                              ),
-                            )
-                          : ListView.builder(
-                              itemCount: filtered.length,
-                              itemBuilder: (context, index) {
-                                final track = filtered[index];
-                                final hasSelection = fields.values.any(
-                                  (v) => v,
-                                );
-                                return ListTile(
-                                  dense: true,
-                                  enabled: hasSelection,
-                                  title: Text(
-                                    track.title,
-                                    style: TextStyle(
-                                      color: hasSelection
-                                          ? context.colors.textPrimary
-                                          : context.colors.textDisabled,
-                                      fontSize: 14,
-                                    ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                  subtitle: Text(
-                                    '${track.artist}${track.album.isNotEmpty ? " · ${track.album}" : ""}',
-                                    style: TextStyle(
-                                      color: hasSelection
-                                          ? context.colors.textMuted
-                                          : context.colors.textDisabled,
-                                      fontSize: 12,
-                                    ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                  leading: Icon(
-                                    Icons.music_note_rounded,
-                                    color: hasSelection
-                                        ? Theme.of(context).colorScheme.primary
-                                              .withValues(alpha: 0.6)
-                                        : context.colors.textDisabled,
-                                    size: 20,
-                                  ),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(8),
-                                  ),
-                                  onTap: hasSelection
-                                      ? () => Navigator.pop(ctx, {
-                                          'track': track,
-                                          'fields': Map<String, bool>.from(
-                                            fields,
-                                          ),
-                                        })
-                                      : null,
-                                );
-                              },
-                            ),
-                    ),
-                  ],
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  child: const Text('Cancel'),
-                ),
-              ],
-            );
-          },
-        );
-      },
+      ref: ref,
+      targetTrack: targetTrack,
+      allTracks: _allTracks,
+      onReload: _loadData,
     );
-
-    if (result == null) return;
-
-    final sourceTrack = result['track'] as Track;
-    final selectedFields = result['fields'] as Map<String, bool>;
-
-    final updatedTrack = targetTrack.copyWith(
-      title: selectedFields['title'] == true ? sourceTrack.title : null,
-      artist: selectedFields['artist'] == true ? sourceTrack.artist : null,
-      album: selectedFields['album'] == true ? sourceTrack.album : null,
-      updatedAt: DateTime.now(),
-    );
-
-    await LocalDatabase.updateTrack(updatedTrack);
-    await _loadData();
-    ref.read(playerProvider.notifier).updateCurrentTrackMetadata(updatedTrack);
-
-    if (mounted) {
-      final copiedFields = selectedFields.entries
-          .where((e) => e.value)
-          .map((e) => e.key)
-          .join(', ');
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Copied $copiedFields from "${sourceTrack.title}"'),
-          backgroundColor: context.colors.success,
-        ),
-      );
-    }
   }
 
   @override
@@ -803,6 +649,23 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
                                           !hasOpenedDetail &&
                                           _selectedTrackIds.isNotEmpty)
                                         _buildSelectionActionBar(),
+                                      AnimatedPositioned(
+                                        duration: const Duration(
+                                          milliseconds: 180,
+                                        ),
+                                        curve: Curves.easeOutCubic,
+                                        right: 20,
+                                        bottom: (!_isSelectionMode ||
+                                                _selectedTrackIds.isNotEmpty)
+                                            ? 84
+                                            : 20,
+                                        child: ScrollToTopButton(
+                                          visible:
+                                              _showScrollToTop &&
+                                              !hasOpenedDetail,
+                                          onPressed: _scrollToTop,
+                                        ),
+                                      ),
                                     ],
                                   ),
                           ),
@@ -1084,14 +947,12 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     final favorites = ref.watch(favoritesProvider);
     final isPlaylistMode = _groupMode == LibraryGroupMode.playlists;
     final isAlbumMode = _groupMode == LibraryGroupMode.albums;
-    final filteredTracks = _filteredTracks;
+    final filteredTracks = isPlaylistMode
+        ? const <Track>[]
+        : _filteredTracks;
     final allAlbums = isAlbumMode ? _allAlbums : const <AlbumGroup>[];
     final filteredAlbums = isAlbumMode
-        ? AlbumGroup.groupTracks(
-            filteredTracks,
-            sortField: _albumSortField,
-            ascending: _albumSortAscending,
-          )
+        ? _filteredAlbumsFor(filteredTracks)
         : const <AlbumGroup>[];
     final filteredPlaylists = isPlaylistMode
         ? _filteredPlaylists
@@ -1102,6 +963,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
               if (t.id != null) t.id!: t,
           }
         : const <int, Track>{};
+    final swipeThreshold = LibraryTrackTile.swipeThresholdForWidth(
+      MediaQuery.sizeOf(context).width,
+    );
 
     final hasSearchableContent = isPlaylistMode
         ? _playlists.isNotEmpty
@@ -1129,6 +993,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     };
 
     return CustomScrollView(
+      controller: _scrollController,
+      cacheExtent: 300.0,
       slivers: [
         // Unified mode switcher (Tracks | Albums | Playlists)
         SliverToBoxAdapter(
@@ -1239,17 +1105,14 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
                 ),
                 delegate: SliverChildBuilderDelegate((context, index) {
                   final playlist = filteredPlaylists[index];
-                  final playlistTracks = <Track>[];
                   var totalDurationMs = 0;
                   for (final trackId in playlist.trackIds) {
                     final track = trackById[trackId];
                     if (track == null) continue;
-                    playlistTracks.add(track);
                     totalDurationMs += track.duration.inMilliseconds;
                   }
                   final artPaths =
-                      _playlistArtPaths[playlist.id] ??
-                      AlbumGroup.collectDistinctAlbumArtPaths(playlistTracks);
+                      _playlistArtPaths[playlist.id] ?? const <String>[];
 
                   return _PlaylistCard(
                     key: ValueKey('playlist_${playlist.id ?? playlist.name}'),
@@ -1262,7 +1125,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
                         ? null
                         : () => _showPlaylistOptions(playlist),
                   );
-                }, childCount: filteredPlaylists.length),
+                }, childCount: filteredPlaylists.length, addAutomaticKeepAlives: false),
               ),
             )
         else if (_allTracks.isEmpty)
@@ -1303,7 +1166,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
                     album: album,
                     onTap: () => _openAlbum(album),
                   );
-                }, childCount: filteredAlbums.length),
+                }, childCount: filteredAlbums.length, addAutomaticKeepAlives: false),
               ),
             )
         else if (filteredTracks.isEmpty)
@@ -1329,31 +1192,37 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
               16,
               _isSelectionMode ? 80 : 100,
             ),
-            sliver: SliverList(
-              delegate: SliverChildBuilderDelegate((context, index) {
-                final track = filteredTracks[index];
-                final isSelected = _selectedTrackIds.contains(track.id);
-                return LibraryTrackTile(
-                  key: ValueKey(track.id ?? track.filePath),
-                  track: track,
-                  isSelectionMode: _isSelectionMode,
-                  isSelected: isSelected,
-                  isFavorite: favorites.contains(track.id),
-                  onToggleFavorite: () =>
-                      ref.read(favoritesProvider.notifier).toggle(track.id!),
-                  onTap: _isSelectionMode
-                      ? () => _toggleTrackSelection(track)
-                      : () => _openTrackInPlayer(track),
-                  onLongPress: _isSelectionMode
-                      ? null
-                      : () => _enterSelectionMode(track),
-                  onAddToQueue: () => _addTrackToQueue(track),
-                  onAddToPlaylist: () => _showAddToPlaylistDialog(track),
-                  onEditTrack: () => _editTrackMetadata(track),
-                  onCopyMetadata: () => _copyMetadataFromTrack(track),
-                  onRemoveFromLibrary: () => _removeTrackFromLibrary(track),
-                );
-              }, childCount: filteredTracks.length),
+            sliver: SliverFixedExtentList(
+              itemExtent: LibraryTrackTile.itemExtent,
+              delegate: SliverChildBuilderDelegate(
+                (context, index) {
+                  final track = filteredTracks[index];
+                  final isSelected = _selectedTrackIds.contains(track.id);
+                  return LibraryTrackTile(
+                    key: ValueKey(track.id ?? track.filePath),
+                    track: track,
+                    isSelectionMode: _isSelectionMode,
+                    isSelected: isSelected,
+                    isFavorite: favorites.contains(track.id),
+                    swipeThreshold: swipeThreshold,
+                    onToggleFavorite: () =>
+                        ref.read(favoritesProvider.notifier).toggle(track.id!),
+                    onTap: _isSelectionMode
+                        ? () => _toggleTrackSelection(track)
+                        : () => _openTrackInPlayer(track),
+                    onLongPress: _isSelectionMode
+                        ? null
+                        : () => _enterSelectionMode(track),
+                    onAddToQueue: () => _addTrackToQueue(track),
+                    onAddToPlaylist: () => _showAddToPlaylistDialog(track),
+                    onEditTrack: () => _editTrackMetadata(track),
+                    onCopyMetadata: () => _copyMetadataFromTrack(track),
+                    onRemoveFromLibrary: () => _removeTrackFromLibrary(track),
+                  );
+                },
+                childCount: filteredTracks.length,
+                addAutomaticKeepAlives: false,
+              ),
             ),
           ),
       ],
@@ -2955,66 +2824,6 @@ class _PlaylistCard extends StatelessWidget {
     this.onOptionsTap,
   });
 
-  Widget _buildArtImage(String path) {
-    return Image.file(
-      File(path),
-      fit: BoxFit.cover,
-      cacheWidth: 120,
-      cacheHeight: 120,
-      filterQuality: FilterQuality.low,
-      errorBuilder: (_, _, _) => const SizedBox.shrink(),
-    );
-  }
-
-  Widget _buildArtMosaic(BuildContext context, List<String> paths) {
-    final gapColor = context.colors.bgDarkest;
-
-    if (paths.length == 1) {
-      return _buildArtImage(paths.first);
-    }
-    if (paths.length == 2 || paths.length == 3) {
-      return ColoredBox(
-        color: gapColor,
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Expanded(child: _buildArtImage(paths[0])),
-            const SizedBox(width: 1.5),
-            Expanded(child: _buildArtImage(paths[1])),
-          ],
-        ),
-      );
-    }
-    return ColoredBox(
-      color: gapColor,
-      child: Column(
-        children: [
-          Expanded(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(child: _buildArtImage(paths[0])),
-                const SizedBox(width: 1.5),
-                Expanded(child: _buildArtImage(paths[1])),
-              ],
-            ),
-          ),
-          const SizedBox(height: 1.5),
-          Expanded(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(child: _buildArtImage(paths[2])),
-                const SizedBox(width: 1.5),
-                Expanded(child: _buildArtImage(paths[3])),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _buildThumbnail(BuildContext context, Color color) {
     if (playlist.isFavorites) {
       return Container(
@@ -3034,7 +2843,11 @@ class _PlaylistCard extends StatelessWidget {
         child: SizedBox(
           width: 56,
           height: 56,
-          child: _buildArtMosaic(context, albumArtPaths),
+          child: PlaylistArtMosaic(
+            paths: albumArtPaths,
+            cacheSize: 120,
+            filterQuality: FilterQuality.low,
+          ),
         ),
       );
     }
@@ -3284,8 +3097,8 @@ class _AlbumCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final primary = Theme.of(context).colorScheme.primary;
-    final hasArt =
-        album.albumArtPath != null && File(album.albumArtPath!).existsSync();
+    final artPath = album.albumArtPath;
+    final hasArt = artPath != null && artPath.isNotEmpty;
     final durationLabel = AlbumGroup.formatTotalDuration(album.totalDuration);
 
     return Container(
@@ -3319,6 +3132,7 @@ class _AlbumCard extends StatelessWidget {
                               cacheWidth: 320,
                               cacheHeight: 320,
                               filterQuality: FilterQuality.low,
+                              gaplessPlayback: true,
                               errorBuilder: (_, _, _) => Center(
                                 child: Icon(
                                   Icons.album_rounded,

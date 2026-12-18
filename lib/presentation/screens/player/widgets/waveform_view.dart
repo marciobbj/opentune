@@ -4,7 +4,9 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import '../../../../core/theme/app_colors.dart';
+import '../../../../core/utils/album_art_cache.dart';
 import '../../../../domain/entities/section.dart';
+import '../../../../domain/entities/waveform_style.dart';
 import 'waveform_bars.dart';
 
 // ── Drag state for section handle dragging ──
@@ -48,6 +50,9 @@ class WaveformPainter extends CustomPainter {
   final Color primaryColor;
   final Color mutedColor;
   final Color inactiveColor;
+  final WaveformStyle style;
+  final bool hasAlbumArt;
+  final bool isDark;
   // Drag overlay state
   final int? draggingSectionId;
   final Duration? dragStartOverride;
@@ -63,6 +68,9 @@ class WaveformPainter extends CustomPainter {
     required this.primaryColor,
     required this.mutedColor,
     required this.inactiveColor,
+    this.style = WaveformStyle.classic,
+    this.hasAlbumArt = false,
+    this.isDark = true,
     this.loopStart,
     this.loopEnd,
     this.loopEnabled = false,
@@ -74,6 +82,16 @@ class WaveformPainter extends CustomPainter {
     this.loopDragStartOverride,
     this.loopDragEndOverride,
   });
+
+  double _axisY(Size size) {
+    return switch (style) {
+      WaveformStyle.classic => size.height * 0.5,
+      WaveformStyle.reflection => size.height * 0.61,
+      WaveformStyle.dualLayer => size.height * 0.52,
+      WaveformStyle.ribbon => size.height * 0.52,
+      WaveformStyle.bottom => size.height * 0.80,
+    };
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -157,8 +175,8 @@ class WaveformPainter extends CustomPainter {
       );
 
       // Draw drag handles on both boundaries
-      _drawHandle(canvas, startX, size.height, section.color, isDragging);
-      _drawHandle(canvas, endX, size.height, section.color, isDragging);
+      _drawHandle(canvas, startX, _axisY(size), section.color, isDragging);
+      _drawHandle(canvas, endX, _axisY(size), section.color, isDragging);
 
       // Section label chip at top
       _drawSectionLabel(canvas, startX, endX, section, size.width);
@@ -168,11 +186,10 @@ class WaveformPainter extends CustomPainter {
   void _drawHandle(
     Canvas canvas,
     double x,
-    double height,
+    double centerY,
     Color color,
     bool active,
   ) {
-    final centerY = height / 2;
     final handleWidth = active ? 10.0 : 7.0;
     final handleHeight = 28.0;
 
@@ -221,6 +238,13 @@ class WaveformPainter extends CustomPainter {
     final centerX = (startX + endX) / 2;
     final label = section.label;
 
+    final sectionWidth = endX - startX;
+    final maxChipWidth = sectionWidth - 4;
+    final chipHeight = 18.0;
+    final chipY = 6.0;
+
+    if (maxChipWidth <= 8) return;
+
     final textPainter = TextPainter(
       text: TextSpan(
         text: label,
@@ -232,99 +256,113 @@ class WaveformPainter extends CustomPainter {
         ),
       ),
       textDirection: TextDirection.ltr,
-    )..layout();
+    );
 
-    final sectionWidth = endX - startX;
-    final maxChipWidth = sectionWidth - 4;
-    final chipHeight = 18.0;
-    final chipY = 6.0;
+    try {
+      textPainter.layout();
 
-    if (maxChipWidth <= 8) return;
-
-    // Relayout with ellipsis if text is wider than the section allows
-    final constrainedTextWidth = maxChipWidth - 12;
-    if (textPainter.width > constrainedTextWidth) {
-      final ellipsizedPainter = TextPainter(
-        text: TextSpan(
-          text: label,
-          style: TextStyle(
-            color: section.color,
-            fontSize: 10,
-            fontWeight: FontWeight.w600,
-            letterSpacing: 0.3,
+      // Relayout with ellipsis if text is wider than the section allows
+      final constrainedTextWidth = maxChipWidth - 12;
+      if (textPainter.width > constrainedTextWidth) {
+        final ellipsizedPainter = TextPainter(
+          text: TextSpan(
+            text: label,
+            style: TextStyle(
+              color: section.color,
+              fontSize: 10,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0.3,
+            ),
           ),
-        ),
-        textDirection: TextDirection.ltr,
-        ellipsis: '…',
-        maxLines: 1,
-      )..layout(maxWidth: constrainedTextWidth);
+          textDirection: TextDirection.ltr,
+          ellipsis: '…',
+          maxLines: 1,
+        );
+        try {
+          ellipsizedPainter.layout(maxWidth: constrainedTextWidth);
 
-      final chipWidth = ellipsizedPainter.width + 12;
+          final chipWidth = ellipsizedPainter.width + 12;
+
+          final chipRect = RRect.fromRectAndRadius(
+            Rect.fromLTWH(startX + 2, chipY, chipWidth, chipHeight),
+            const Radius.circular(5),
+          );
+
+          final chipBg = Paint()
+            ..color = hasAlbumArt
+                ? Color.alphaBlend(
+                    section.color.withValues(alpha: 0.24),
+                    const Color(0xA60A0E17),
+                  )
+                : section.color.withValues(alpha: 0.2)
+            ..style = PaintingStyle.fill;
+          canvas.drawRRect(chipRect, chipBg);
+
+          final chipBorder = Paint()
+            ..color = section.color.withValues(alpha: 0.5)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 0.5;
+          canvas.drawRRect(chipRect, chipBorder);
+
+          ellipsizedPainter.paint(
+            canvas,
+            Offset(
+              startX + 2 + 6,
+              chipY + (chipHeight - ellipsizedPainter.height) / 2,
+            ),
+          );
+        } finally {
+          ellipsizedPainter.dispose();
+        }
+        return;
+      }
+
+      final chipWidth = textPainter.width + 12;
+
+      // Clamp so the chip doesn't overflow the section or the waveform
+      final clampedCenterX = centerX.clamp(
+        startX + chipWidth / 2,
+        endX - chipWidth / 2,
+      );
 
       final chipRect = RRect.fromRectAndRadius(
-        Rect.fromLTWH(startX + 2, chipY, chipWidth, chipHeight),
+        Rect.fromCenter(
+          center: Offset(clampedCenterX, chipY + chipHeight / 2),
+          width: chipWidth,
+          height: chipHeight,
+        ),
         const Radius.circular(5),
       );
 
+      // Chip background
       final chipBg = Paint()
-        ..color = section.color.withValues(alpha: 0.2)
+        ..color = hasAlbumArt
+            ? Color.alphaBlend(
+                section.color.withValues(alpha: 0.24),
+                const Color(0xA60A0E17),
+              )
+            : section.color.withValues(alpha: 0.2)
         ..style = PaintingStyle.fill;
       canvas.drawRRect(chipRect, chipBg);
 
+      // Chip border
       final chipBorder = Paint()
         ..color = section.color.withValues(alpha: 0.5)
         ..style = PaintingStyle.stroke
         ..strokeWidth = 0.5;
       canvas.drawRRect(chipRect, chipBorder);
 
-      ellipsizedPainter.paint(
+      // Text
+      textPainter.paint(
         canvas,
         Offset(
-          startX + 2 + 6,
-          chipY + (chipHeight - ellipsizedPainter.height) / 2,
+          clampedCenterX - textPainter.width / 2,
+          chipY + (chipHeight - textPainter.height) / 2,
         ),
       );
-      return;
+    } finally {
+      textPainter.dispose();
     }
-
-    final chipWidth = textPainter.width + 12;
-
-    // Clamp so the chip doesn't overflow the section or the waveform
-    final clampedCenterX = centerX.clamp(
-      startX + chipWidth / 2,
-      endX - chipWidth / 2,
-    );
-
-    final chipRect = RRect.fromRectAndRadius(
-      Rect.fromCenter(
-        center: Offset(clampedCenterX, chipY + chipHeight / 2),
-        width: chipWidth,
-        height: chipHeight,
-      ),
-      const Radius.circular(5),
-    );
-
-    // Chip background
-    final chipBg = Paint()
-      ..color = section.color.withValues(alpha: 0.2)
-      ..style = PaintingStyle.fill;
-    canvas.drawRRect(chipRect, chipBg);
-
-    // Chip border
-    final chipBorder = Paint()
-      ..color = section.color.withValues(alpha: 0.5)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.5;
-    canvas.drawRRect(chipRect, chipBorder);
-
-    // Text
-    textPainter.paint(
-      canvas,
-      Offset(
-        clampedCenterX - textPainter.width / 2,
-        chipY + (chipHeight - textPainter.height) / 2,
-      ),
-    );
   }
 
   void _drawLoopRegion(Canvas canvas, Size size) {
@@ -360,14 +398,14 @@ class WaveformPainter extends CustomPainter {
     _drawHandle(
       canvas,
       startX,
-      size.height,
+      _axisY(size),
       loopColor,
       loopDragStartOverride != null,
     );
     _drawHandle(
       canvas,
       endX,
-      size.height,
+      _axisY(size),
       loopColor,
       loopDragEndOverride != null,
     );
@@ -388,56 +426,104 @@ class WaveformPainter extends CustomPainter {
         ),
       ),
       textDirection: TextDirection.ltr,
-    )..layout();
-
-    final bgRect = RRect.fromRectAndRadius(
-      Rect.fromCenter(center: Offset(x, 14), width: 20, height: 18),
-      const Radius.circular(4),
     );
+    try {
+      textPainter.layout();
 
-    final bgPaint = Paint()
-      ..color = color.withValues(alpha: 0.2)
-      ..style = PaintingStyle.fill;
+      final bgRect = RRect.fromRectAndRadius(
+        Rect.fromCenter(center: Offset(x, 14), width: 20, height: 18),
+        const Radius.circular(4),
+      );
 
-    canvas.drawRRect(bgRect, bgPaint);
-    textPainter.paint(
-      canvas,
-      Offset(x - textPainter.width / 2, 14 - textPainter.height / 2),
-    );
+      final bgPaint = Paint()
+        ..color = hasAlbumArt
+            ? Color.alphaBlend(
+                color.withValues(alpha: 0.24),
+                const Color(0xA60A0E17),
+              )
+            : color.withValues(alpha: 0.2)
+        ..style = PaintingStyle.fill;
+
+      canvas.drawRRect(bgRect, bgPaint);
+      textPainter.paint(
+        canvas,
+        Offset(x - textPainter.width / 2, 14 - textPainter.height / 2),
+      );
+    } finally {
+      textPainter.dispose();
+    }
+  }
+
+  Color _unplayedColor({required double overArtAlpha, required double plainAlpha}) {
+    if (hasAlbumArt || isDark) {
+      return Colors.white.withValues(
+        alpha: hasAlbumArt ? overArtAlpha : plainAlpha,
+      );
+    }
+    return inactiveColor.withValues(alpha: math.min(0.85, plainAlpha + 0.28));
   }
 
   void _drawWaveform(Canvas canvas, Size size, double midY) {
+    switch (style) {
+      case WaveformStyle.classic:
+        _drawClassicWaveform(canvas, size, midY);
+      case WaveformStyle.reflection:
+        _drawReflectionWaveform(
+          canvas,
+          size,
+          slotWidthTarget: 5.5,
+          gap: 2.0,
+          axisY: _axisY(size),
+          maxUp: size.height * 0.40,
+          maxDown: size.height * 0.21,
+          drawAxisLine: true,
+        );
+      case WaveformStyle.dualLayer:
+        _drawDualLayerWaveform(canvas, size, _axisY(size));
+      case WaveformStyle.ribbon:
+        _drawRibbonWaveform(canvas, size, _axisY(size));
+      case WaveformStyle.bottom:
+        _drawReflectionWaveform(
+          canvas,
+          size,
+          slotWidthTarget: 5.2,
+          gap: 1.9,
+          axisY: _axisY(size),
+          maxUp: size.height * 0.25,
+          maxDown: size.height * 0.10,
+          drawAxisLine: false,
+        );
+    }
+  }
+
+  void _drawClassicWaveform(Canvas canvas, Size size, double midY) {
     final count = barCountFor(size.width, waveformData.length);
     final bars = resampleWaveform(waveformData, count);
     if (bars.isEmpty) return;
 
     final slotWidth = size.width / bars.length;
     final barWidth = math.max(slotWidth - 0.8, 1.0);
-    final maxBarHeight = size.height * 0.42;
+    final maxBarHeight = size.height * 0.41;
     final paint = Paint()..style = PaintingStyle.fill;
+    final startPlayed = Color.alphaBlend(
+      Colors.black.withValues(alpha: 0.3),
+      primaryColor,
+    );
+    final unplayed = _unplayedColor(overArtAlpha: 0.34, plainAlpha: 0.25);
 
     for (int i = 0; i < bars.length; i++) {
-      // Center each bar in its time slot so it lines up with the cursor.
       final x = (i + 0.5) * slotWidth;
       final barProgress = (i + 0.5) / bars.length;
       final amplitude = bars[i].clamp(0.0, 1.0);
       final barHeight = math.max(amplitude * maxBarHeight, 1.5);
 
-      Color color;
       if (barProgress <= progress) {
-        // Played portion — gradient from cyan to purple
         final t = barProgress / math.max(progress, 0.001);
-        color = Color.lerp(
-          Color.alphaBlend(Colors.black.withValues(alpha: 0.3), primaryColor),
-          primaryColor,
-          t,
-        )!;
+        paint.color = Color.lerp(startPlayed, primaryColor, t)!;
       } else {
-        // Unplayed portion — white with low opacity for contrast over album art
-        color = Colors.white.withValues(alpha: 0.25);
+        paint.color = unplayed;
       }
 
-      paint.color = color;
       drawWaveformBar(
         canvas,
         centerX: x,
@@ -449,38 +535,352 @@ class WaveformPainter extends CustomPainter {
     }
   }
 
-  void _drawCursor(Canvas canvas, Size size) {
-    final cursorX = progress * size.width;
+  void _drawReflectionWaveform(
+    Canvas canvas,
+    Size size, {
+    required double slotWidthTarget,
+    required double gap,
+    required double axisY,
+    required double maxUp,
+    required double maxDown,
+    required bool drawAxisLine,
+  }) {
+    final count = barCountFor(
+      size.width,
+      waveformData.length,
+      slotWidth: slotWidthTarget,
+    );
+    final bars = resampleWaveform(waveformData, count);
+    if (bars.isEmpty) return;
 
-    // Glow effect
-    final glowPaint = Paint()
-      ..color = primaryColor.withValues(alpha: 0.3)
-      ..strokeWidth = 4.0
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4.0);
+    final slotWidth = size.width / bars.length;
+    final barWidth = math.max(slotWidth - gap, 1.5);
+    final primaryLight = Color.lerp(primaryColor, Colors.white, 0.32)!;
+    // Reuse a single vertical gradient shader across all played bars so Skia
+    // can batch draw calls instead of allocating hundreds of SkShaders/frame.
+    final playedPaint = Paint()
+      ..style = PaintingStyle.fill
+      ..shader = ui.Gradient.linear(
+        Offset(0, axisY - maxUp),
+        Offset(0, axisY - 0.6),
+        [
+          primaryLight.withValues(alpha: 0.94),
+          primaryColor.withValues(alpha: 0.88),
+        ],
+      );
+    final solidPaint = Paint()..style = PaintingStyle.fill;
+    final unplayedTop = _unplayedColor(overArtAlpha: 0.42, plainAlpha: 0.28);
+    final unplayedBottom = _unplayedColor(overArtAlpha: 0.17, plainAlpha: 0.12);
+    final playedBottom = primaryColor.withValues(alpha: 0.34);
 
-    canvas.drawLine(
-      Offset(cursorX, 0),
-      Offset(cursorX, size.height),
-      glowPaint,
+    for (int i = 0; i < bars.length; i++) {
+      final x = (i + 0.5) * slotWidth;
+      final barProgress = (i + 0.5) / bars.length;
+      final amp = math.pow(bars[i].clamp(0.0, 1.0), 1.45).toDouble();
+      final up = math.max(amp * maxUp, 2.0);
+      final down = math.max(amp * maxDown, 1.4);
+      final played = barProgress <= progress;
+
+      final topRect = Rect.fromLTRB(
+        x - barWidth / 2,
+        axisY - up,
+        x + barWidth / 2,
+        axisY - 0.6,
+      );
+      final topRadius = math.min(barWidth / 2, topRect.height / 2);
+
+      if (played) {
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(topRect, Radius.circular(topRadius)),
+          playedPaint,
+        );
+      } else {
+        solidPaint.color = unplayedTop;
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(topRect, Radius.circular(topRadius)),
+          solidPaint,
+        );
+      }
+
+      final botRect = Rect.fromLTRB(
+        x - barWidth / 2,
+        axisY + 1.4,
+        x + barWidth / 2,
+        axisY + 1.4 + down,
+      );
+      final botRadius = math.min(barWidth / 2, botRect.height / 2);
+      solidPaint.color = played ? playedBottom : unplayedBottom;
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(botRect, Radius.circular(botRadius)),
+        solidPaint,
+      );
+    }
+
+    if (drawAxisLine) {
+      final axisPaint = Paint()
+        ..color = (hasAlbumArt || isDark ? Colors.white : inactiveColor)
+            .withValues(alpha: 0.12)
+        ..strokeWidth = 0.8;
+      canvas.drawLine(Offset(0, axisY), Offset(size.width, axisY), axisPaint);
+    }
+  }
+
+  void _drawDualLayerWaveform(Canvas canvas, Size size, double midY) {
+    final count = barCountFor(size.width, waveformData.length, slotWidth: 4.5);
+    final pairs = resampleWaveformDual(waveformData, count);
+    if (pairs.isEmpty) return;
+
+    final slotWidth = size.width / pairs.length;
+    final barWidth = math.max(slotWidth - 1.6, 1.4);
+    final maxH = size.height * 0.31;
+    final primaryLight = Color.lerp(primaryColor, Colors.white, 0.28)!;
+    final peakPlayed = primaryLight.withValues(alpha: 0.34);
+    final peakUnplayed = _unplayedColor(overArtAlpha: 0.18, plainAlpha: 0.13);
+    final rmsUnplayed = _unplayedColor(overArtAlpha: 0.44, plainAlpha: 0.30);
+    final solidPaint = Paint()..style = PaintingStyle.fill;
+    // Reuse a single vertical gradient shader across all played core bars.
+    final corePaint = Paint()
+      ..style = PaintingStyle.fill
+      ..shader = ui.Gradient.linear(
+        Offset(0, midY - maxH),
+        Offset(0, midY + maxH),
+        [
+          primaryLight.withValues(alpha: 0.92),
+          primaryColor.withValues(alpha: 0.98),
+          primaryLight.withValues(alpha: 0.92),
+        ],
+        const [0.0, 0.5, 1.0],
+      );
+
+    for (int i = 0; i < pairs.length; i++) {
+      final x = (i + 0.5) * slotWidth;
+      final barProgress = (i + 0.5) / pairs.length;
+      final played = barProgress <= progress;
+      final ph = math.max(math.pow(pairs[i].peak, 1.25).toDouble() * maxH, 2.0);
+      final rh = math.max(math.pow(pairs[i].rms, 1.25).toDouble() * maxH, 1.4);
+
+      solidPaint.color = played ? peakPlayed : peakUnplayed;
+      drawWaveformBar(
+        canvas,
+        centerX: x,
+        midY: midY,
+        halfHeight: ph,
+        width: barWidth,
+        paint: solidPaint,
+      );
+
+      if (played) {
+        drawWaveformBar(
+          canvas,
+          centerX: x,
+          midY: midY,
+          halfHeight: rh,
+          width: barWidth,
+          paint: corePaint,
+        );
+      } else {
+        solidPaint.color = rmsUnplayed;
+        drawWaveformBar(
+          canvas,
+          centerX: x,
+          midY: midY,
+          halfHeight: rh,
+          width: barWidth,
+          paint: solidPaint,
+        );
+      }
+    }
+  }
+
+  void _drawRibbonWaveform(Canvas canvas, Size size, double midY) {
+    final targetCount = (size.width / 4.0).floor().clamp(24, 110);
+    final raw = resampleWaveform(waveformData, targetCount);
+    if (raw.length < 2) {
+      _drawClassicWaveform(canvas, size, midY);
+      return;
+    }
+
+    final maxH = size.height * 0.32;
+    final topPts = <Offset>[];
+    final botPts = <Offset>[];
+    for (int i = 0; i < raw.length; i++) {
+      final x = i * size.width / (raw.length - 1);
+      final amp = math.pow(raw[i].clamp(0.0, 1.0), 1.35).toDouble();
+      final dy = math.max(amp * maxH, 2.0);
+      topPts.add(Offset(x, midY - dy));
+      botPts.add(Offset(x, midY + dy));
+    }
+
+    Path buildSmoothPath(List<Offset> pts) {
+      final path = Path()..moveTo(pts.first.dx, pts.first.dy);
+      for (int i = 1; i < pts.length - 1; i++) {
+        final mid = Offset(
+          (pts[i].dx + pts[i + 1].dx) / 2,
+          (pts[i].dy + pts[i + 1].dy) / 2,
+        );
+        path.quadraticBezierTo(pts[i].dx, pts[i].dy, mid.dx, mid.dy);
+      }
+      path.lineTo(pts.last.dx, pts.last.dy);
+      return path;
+    }
+
+    final topPath = buildSmoothPath(topPts);
+    final botPath = buildSmoothPath(botPts);
+    final areaPath = Path()..addPath(topPath, Offset.zero);
+    areaPath.lineTo(botPts.last.dx, botPts.last.dy);
+    for (int i = botPts.length - 2; i >= 1; i--) {
+      final mid = Offset(
+        (botPts[i].dx + botPts[i - 1].dx) / 2,
+        (botPts[i].dy + botPts[i - 1].dy) / 2,
+      );
+      areaPath.quadraticBezierTo(botPts[i].dx, botPts[i].dy, mid.dx, mid.dy);
+    }
+    areaPath.lineTo(botPts.first.dx, botPts.first.dy);
+    areaPath.close();
+
+    final primaryLight = Color.lerp(primaryColor, Colors.white, 0.30)!;
+    final splitX = (progress.clamp(0.0, 1.0)) * size.width;
+
+    void paintClipped(Rect clip, Shader fillShader, Color strokeColor) {
+      if (clip.width <= 0) return;
+      canvas.save();
+      canvas.clipRect(clip);
+      canvas.drawPath(
+        areaPath,
+        Paint()
+          ..style = PaintingStyle.fill
+          ..shader = fillShader,
+      );
+      final strokePaint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.6
+        ..strokeJoin = StrokeJoin.round
+        ..color = strokeColor;
+      canvas.drawPath(topPath, strokePaint);
+      canvas.drawPath(botPath, strokePaint);
+      canvas.restore();
+    }
+
+    final playedShader = ui.Gradient.linear(
+      Offset(0, midY - maxH),
+      Offset(0, midY + maxH),
+      [
+        primaryLight.withValues(alpha: 0.48),
+        primaryColor.withValues(alpha: 0.14),
+        primaryLight.withValues(alpha: 0.48),
+      ],
+      const [0.0, 0.5, 1.0],
     );
 
-    // Main cursor line
+    final unplayedBase = (hasAlbumArt || isDark) ? Colors.white : inactiveColor;
+    final unplayedShader = ui.Gradient.linear(
+      Offset(0, midY - maxH),
+      Offset(0, midY + maxH),
+      [
+        unplayedBase.withValues(alpha: hasAlbumArt ? 0.24 : 0.18),
+        unplayedBase.withValues(alpha: 0.05),
+        unplayedBase.withValues(alpha: hasAlbumArt ? 0.24 : 0.18),
+      ],
+      const [0.0, 0.5, 1.0],
+    );
+
+    paintClipped(
+      Rect.fromLTRB(0, 0, splitX, size.height),
+      playedShader,
+      primaryLight.withValues(alpha: 0.95),
+    );
+    paintClipped(
+      Rect.fromLTRB(splitX, 0, size.width, size.height),
+      unplayedShader,
+      unplayedBase.withValues(alpha: hasAlbumArt ? 0.46 : 0.34),
+    );
+  }
+
+  void _drawCursor(Canvas canvas, Size size) {
+    final cursorX = progress.clamp(0.0, 1.0) * size.width;
+    final compact = style == WaveformStyle.bottom;
+    final topY = compact ? size.height * 0.46 : 4.0;
+    final bottomY = size.height - 4.0;
+    final axisY = _axisY(size);
+    final primaryLight = Color.lerp(primaryColor, Colors.white, 0.30)!;
+
+    // Warm vertical gradient glow using layered strokes instead of MaskFilter.blur
+    // so playhead updates never trigger an offscreen Gaussian blur pass.
+    final outerGlowPaint = Paint()
+      ..shader = ui.Gradient.linear(
+        Offset(cursorX, topY),
+        Offset(cursorX, bottomY),
+        [
+          primaryColor.withValues(alpha: 0.0),
+          primaryColor.withValues(alpha: 0.14),
+          primaryLight.withValues(alpha: 0.20),
+          primaryColor.withValues(alpha: 0.14),
+          primaryColor.withValues(alpha: 0.0),
+        ],
+        const [0.0, 0.25, 0.5, 0.75, 1.0],
+      )
+      ..strokeWidth = 9.0;
+    canvas.drawLine(
+      Offset(cursorX, topY),
+      Offset(cursorX, bottomY),
+      outerGlowPaint,
+    );
+
+    final innerGlowPaint = Paint()
+      ..shader = ui.Gradient.linear(
+        Offset(cursorX, topY),
+        Offset(cursorX, bottomY),
+        [
+          primaryColor.withValues(alpha: 0.0),
+          primaryColor.withValues(alpha: 0.30),
+          primaryLight.withValues(alpha: 0.42),
+          primaryColor.withValues(alpha: 0.30),
+          primaryColor.withValues(alpha: 0.0),
+        ],
+        const [0.0, 0.25, 0.5, 0.75, 1.0],
+      )
+      ..strokeWidth = 4.0;
+    canvas.drawLine(
+      Offset(cursorX, topY),
+      Offset(cursorX, bottomY),
+      innerGlowPaint,
+    );
+
+    // Tapered main cursor line.
+    final lineColor = (hasAlbumArt || isDark) ? Colors.white : const Color(0xFF0F172A);
     final cursorPaint = Paint()
-      ..color = Colors.white
-      ..strokeWidth = 1.5;
+      ..shader = ui.Gradient.linear(
+        Offset(cursorX, topY),
+        Offset(cursorX, bottomY),
+        [
+          lineColor.withValues(alpha: 0.0),
+          lineColor.withValues(alpha: 0.86),
+          lineColor,
+          lineColor.withValues(alpha: 0.86),
+          lineColor.withValues(alpha: 0.0),
+        ],
+        const [0.0, 0.18, 0.5, 0.82, 1.0],
+      )
+      ..strokeWidth = 1.6;
 
     canvas.drawLine(
-      Offset(cursorX, 0),
-      Offset(cursorX, size.height),
+      Offset(cursorX, topY),
+      Offset(cursorX, bottomY),
       cursorPaint,
     );
 
-    // Cursor dot at center
-    canvas.drawCircle(
-      Offset(cursorX, size.height / 2),
-      3.5,
-      Paint()..color = Colors.white,
+    // Sleek center pill handle aligned to the waveform axis.
+    final pillWidth = 3.6;
+    final pillHeight = compact ? 14.0 : 18.0;
+    final pillRect = RRect.fromRectAndRadius(
+      Rect.fromCenter(
+        center: Offset(cursorX, axisY),
+        width: pillWidth,
+        height: pillHeight,
+      ),
+      Radius.circular(pillWidth / 2),
     );
+    canvas.drawRRect(pillRect, Paint()..color = lineColor);
   }
 
   @override
@@ -488,6 +888,10 @@ class WaveformPainter extends CustomPainter {
     return old.progress != progress ||
         old.waveformData != waveformData ||
         old.sections != sections ||
+        old.primaryColor != primaryColor ||
+        old.style != style ||
+        old.hasAlbumArt != hasAlbumArt ||
+        old.isDark != isDark ||
         old.loopStart != loopStart ||
         old.loopEnd != loopEnd ||
         old.loopEnabled != loopEnabled ||
@@ -517,6 +921,10 @@ class WaveformView extends StatefulWidget {
   final int? loopBoundSectionId;
   final Section? draggingSection;
   final String? albumArtPath;
+  final String? trackFilePath;
+  final String? trackBookmarkData;
+  final WaveformStyle style;
+  final VoidCallback? onStylePickerTap;
 
   const WaveformView({
     super.key,
@@ -536,19 +944,41 @@ class WaveformView extends StatefulWidget {
     this.loopBoundSectionId,
     this.draggingSection,
     this.albumArtPath,
+    this.trackFilePath,
+    this.trackBookmarkData,
+    this.style = WaveformStyle.classic,
+    this.onStylePickerTap,
   });
 
   @override
   State<WaveformView> createState() => _WaveformViewState();
 }
 
-class _WaveformViewState extends State<WaveformView>
-    with SingleTickerProviderStateMixin {
-  late AnimationController _glowController;
+class _WaveformViewState extends State<WaveformView> {
   _SectionDragState? _dragState;
   _LoopDragState? _loopDragState;
-  bool _albumArtExists = false;
+  String? _displayArtPath;
+  int _artLoadGeneration = 0;
   bool _isPlayheadDrag = false;
+  double? _hoverFraction;
+  bool _hoveringStyleButton = false;
+
+  /// Color filters giving album art a subtle saturation (1.24) and contrast
+  /// (1.05) lift with opacity folded into the alpha row to avoid an extra
+  /// `Opacity` `saveLayer`.
+  static const ColorFilter _artFilterBottom = ColorFilter.matrix(<double>[
+    1.248, -0.180, -0.018, 0, -6.375,
+    -0.054, 1.122, -0.018, 0, -6.375,
+    -0.054, -0.180, 1.284, 0, -6.375,
+    0, 0, 0, 0.86, 0,
+  ]);
+
+  static const ColorFilter _artFilterSoft = ColorFilter.matrix(<double>[
+    1.248, -0.180, -0.018, 0, -6.375,
+    -0.054, 1.122, -0.018, 0, -6.375,
+    -0.054, -0.180, 1.284, 0, -6.375,
+    0, 0, 0, 0.56, 0,
+  ]);
 
   static const double _handleHitRadius = 18.0;
   static const double _playheadHitRadius = 12.0;
@@ -558,29 +988,43 @@ class _WaveformViewState extends State<WaveformView>
   @override
   void initState() {
     super.initState();
-    _glowController = AnimationController(
-      vsync: this,
-      duration: const Duration(seconds: 2),
-    )..repeat(reverse: true);
-    _updateAlbumArtExists();
+    _refreshAlbumArt();
   }
 
   @override
   void didUpdateWidget(covariant WaveformView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.albumArtPath != widget.albumArtPath) {
-      _updateAlbumArtExists();
+    if (oldWidget.albumArtPath != widget.albumArtPath ||
+        oldWidget.trackFilePath != widget.trackFilePath) {
+      _refreshAlbumArt();
     }
   }
 
-  void _updateAlbumArtExists() {
-    _albumArtExists =
-        widget.albumArtPath != null && File(widget.albumArtPath!).existsSync();
+  void _refreshAlbumArt() {
+    final fallback = widget.albumArtPath;
+    final hasFallback =
+        fallback != null && fallback.isNotEmpty && File(fallback).existsSync();
+    _displayArtPath = hasFallback ? fallback : null;
+
+    final filePath = widget.trackFilePath;
+    if (!hasFallback && (filePath == null || filePath.isEmpty)) return;
+    if (filePath == null || filePath.isEmpty) return;
+
+    final gen = ++_artLoadGeneration;
+    AlbumArtCache.resolveHighResCover(
+      trackFilePath: filePath,
+      bookmarkData: widget.trackBookmarkData,
+    ).then((hdPath) {
+      if (!mounted || gen != _artLoadGeneration || hdPath == null) return;
+      if (_displayArtPath != hdPath) {
+        setState(() => _displayArtPath = hdPath);
+      }
+    });
   }
 
   @override
   void dispose() {
-    _glowController.dispose();
+    _artLoadGeneration++;
     super.dispose();
   }
 
@@ -916,78 +1360,305 @@ class _WaveformViewState extends State<WaveformView>
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        return GestureDetector(
-          onTapUp: (d) => _handleTap(d, constraints),
-          onPanStart: (d) => _handlePanStart(d, constraints),
-          onPanUpdate: (d) => _handlePanUpdate(d, constraints),
-          onPanEnd: _handlePanEnd,
-          child: Container(
-            width: constraints.maxWidth,
-            height: constraints.maxHeight,
-            decoration: BoxDecoration(
-              color: context.colors.bgDark,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: context.colors.surfaceBorder.withValues(alpha: 0.3),
-                width: 0.5,
-              ),
+        final isDragging =
+            _dragState != null || _loopDragState != null || _isPlayheadDrag;
+        final hoverFrac =
+            !isDragging &&
+                !_hoveringStyleButton &&
+                widget.duration > Duration.zero
+            ? _hoverFraction
+            : null;
+        final hoverX = hoverFrac != null
+            ? hoverFrac * constraints.maxWidth
+            : null;
+        const tipWidth = 44.0;
+        final maxTipLeft = math.max(
+          8.0,
+          constraints.maxWidth -
+              tipWidth -
+              (widget.onStylePickerTap != null ? 44.0 : 8.0),
+        );
+
+        return Container(
+          width: constraints.maxWidth,
+          height: constraints.maxHeight,
+          decoration: BoxDecoration(
+            color: context.colors.bgDark,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: context.colors.surfaceBorder.withValues(alpha: 0.4),
+              width: 0.5,
             ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(12),
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  // Album art background (blurred & faded)
-                  if (_albumArtExists)
-                    RepaintBoundary(
-                      child: Opacity(
-                        opacity: 0.20,
-                        child: ImageFiltered(
-                          imageFilter: ui.ImageFilter.blur(
-                            sigmaX: 10,
-                            sigmaY: 10,
-                            tileMode: TileMode.decal,
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                // Album art background + scrim isolated in a single RepaintBoundary
+                // so playhead updates never repaint the static cover or gradients.
+                if (_displayArtPath != null)
+                  RepaintBoundary(
+                    child: IgnorePointer(
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          _buildAlbumArtBackground(
+                            context,
+                            artPath: _displayArtPath!,
+                            style: widget.style,
                           ),
-                          child: Image.file(
-                            File(widget.albumArtPath!),
-                            fit: BoxFit.cover,
-                            alignment: Alignment.center,
-                            cacheWidth: 400,
-                            filterQuality: FilterQuality.low,
-                            gaplessPlayback: true,
-                            errorBuilder: (_, __, ___) =>
-                                const SizedBox.shrink(),
+                          _buildAlbumArtScrim(context, style: widget.style),
+                        ],
+                      ),
+                    ),
+                  ),
+                // Interactive waveform surface
+                MouseRegion(
+                  cursor: isDragging
+                      ? SystemMouseCursors.grabbing
+                      : SystemMouseCursors.click,
+                  onHover: (event) {
+                    if (constraints.maxWidth <= 0) return;
+                    final frac =
+                        (event.localPosition.dx / constraints.maxWidth).clamp(
+                          0.0,
+                          1.0,
+                        );
+                    if (_hoverFraction != frac) {
+                      setState(() => _hoverFraction = frac);
+                    }
+                  },
+                  onExit: (_) {
+                    if (_hoverFraction != null) {
+                      setState(() => _hoverFraction = null);
+                    }
+                  },
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTapUp: (d) => _handleTap(d, constraints),
+                    onPanStart: (d) => _handlePanStart(d, constraints),
+                    onPanUpdate: (d) => _handlePanUpdate(d, constraints),
+                    onPanEnd: _handlePanEnd,
+                    child: RepaintBoundary(
+                      child: CustomPaint(
+                        painter: WaveformPainter(
+                          waveformData: widget.waveformData,
+                          progress: widget.progress,
+                          duration: widget.duration,
+                          sections: widget.sections,
+                          primaryColor: Theme.of(context).colorScheme.primary,
+                          mutedColor: context.colors.textMuted,
+                          inactiveColor: context.colors.waveformInactive,
+                          style: widget.style,
+                          hasAlbumArt: _displayArtPath != null,
+                          isDark: context.colors.isDark,
+                          loopStart: widget.loopStart,
+                          loopEnd: widget.loopEnd,
+                          loopEnabled: widget.loopEnabled,
+                          draggingSectionId: draggingSectionId,
+                          dragStartOverride: dragStartOverride,
+                          dragEndOverride: dragEndOverride,
+                          loopDragStartOverride: loopDragStartOverride,
+                          loopDragEndOverride: loopDragEndOverride,
+                        ),
+                        size: Size(constraints.maxWidth, constraints.maxHeight),
+                      ),
+                    ),
+                  ),
+                ),
+                // Hover guide line & timestamp tooltip (desktop)
+                if (hoverX != null && hoverFrac != null) ...[
+                  Positioned(
+                    left: hoverX,
+                    top: 0,
+                    bottom: 0,
+                    child: IgnorePointer(
+                      child: Container(
+                        width: 1,
+                        color:
+                            (_displayArtPath != null || context.colors.isDark
+                                    ? Colors.white
+                                    : context.colors.textPrimary)
+                                .withValues(alpha: 0.22),
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    left: (hoverX - tipWidth / 2).clamp(8.0, maxTipLeft),
+                    top: 8,
+                    child: IgnorePointer(
+                      child: Container(
+                        width: tipWidth,
+                        padding: const EdgeInsets.symmetric(vertical: 2),
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: const Color(0xD90A0E17),
+                          borderRadius: BorderRadius.circular(5),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.16),
+                            width: 0.5,
+                          ),
+                        ),
+                        child: Text(
+                          _formatHoverTime(
+                            Duration(
+                              seconds:
+                                  (widget.duration.inMilliseconds *
+                                          hoverFrac /
+                                          1000)
+                                      .round(),
+                            ),
+                          ),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w600,
+                            fontFeatures: [FontFeature.tabularFigures()],
                           ),
                         ),
                       ),
                     ),
-                  // Waveform overlay
-                  CustomPaint(
-                    painter: WaveformPainter(
-                      waveformData: widget.waveformData,
-                      progress: widget.progress,
-                      duration: widget.duration,
-                      sections: widget.sections,
-                      primaryColor: Theme.of(context).colorScheme.primary,
-                      mutedColor: context.colors.textMuted,
-                      inactiveColor: context.colors.waveformInactive,
-                      loopStart: widget.loopStart,
-                      loopEnd: widget.loopEnd,
-                      loopEnabled: widget.loopEnabled,
-                      draggingSectionId: draggingSectionId,
-                      dragStartOverride: dragStartOverride,
-                      dragEndOverride: dragEndOverride,
-                      loopDragStartOverride: loopDragStartOverride,
-                      loopDragEndOverride: loopDragEndOverride,
-                    ),
-                    size: Size(constraints.maxWidth, constraints.maxHeight),
                   ),
                 ],
-              ),
+                // Quick waveform style switcher button (outside GestureDetector so it never seeks)
+                if (widget.onStylePickerTap != null)
+                  Positioned(
+                    top: 8,
+                    right: 8,
+                    child: MouseRegion(
+                      cursor: SystemMouseCursors.click,
+                      onEnter: (_) =>
+                          setState(() => _hoveringStyleButton = true),
+                      onExit: (_) =>
+                          setState(() => _hoveringStyleButton = false),
+                      child: Tooltip(
+                        message: 'Waveform style',
+                        child: Material(
+                          color: _hoveringStyleButton
+                              ? const Color(0xCC0A0E17)
+                              : const Color(0x8C0A0E17),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8),
+                            side: BorderSide(
+                              color: _hoveringStyleButton
+                                  ? Theme.of(context).colorScheme.primary
+                                        .withValues(alpha: 0.6)
+                                  : Colors.white.withValues(alpha: 0.14),
+                              width: 0.6,
+                            ),
+                          ),
+                          child: InkWell(
+                            onTap: widget.onStylePickerTap,
+                            borderRadius: BorderRadius.circular(8),
+                            child: SizedBox(
+                              width: 28,
+                              height: 28,
+                              child: Icon(
+                                Icons.graphic_eq_rounded,
+                                size: 16,
+                                color: _hoveringStyleButton
+                                    ? Theme.of(context).colorScheme.primary
+                                    : Colors.white.withValues(alpha: 0.8),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ),
         );
       },
+    );
+  }
+
+  static String _formatHoverTime(Duration d) {
+    final totalSec = d.inSeconds.clamp(0, 359999);
+    final mins = totalSec ~/ 60;
+    final secs = totalSec % 60;
+    return '${mins.toString().padLeft(2, '0')}:${secs.toString().padLeft(2, '0')}';
+  }
+
+  Widget _buildAlbumArtBackground(
+    BuildContext context, {
+    required String artPath,
+    required WaveformStyle style,
+  }) {
+    final isBottom = style == WaveformStyle.bottom;
+    // Decode at a smaller width and let the GPU bilinear sampler soften the
+    // image instead of stacking ImageFiltered(blur) + Opacity + ColorFiltered
+    // offscreen saveLayers (which exhaust VRAM during window/panel resizes).
+    return ColoredBox(
+      color: const Color(0xFF0D1117),
+      child: ColorFiltered(
+        colorFilter: isBottom ? _artFilterBottom : _artFilterSoft,
+        child: Image.file(
+          File(artPath),
+          fit: BoxFit.cover,
+          alignment: Alignment.center,
+          cacheWidth: isBottom ? 720 : 220,
+          filterQuality: FilterQuality.medium,
+          gaplessPlayback: true,
+          errorBuilder: (_, _, _) => const SizedBox.shrink(),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAlbumArtScrim(
+    BuildContext context, {
+    required WaveformStyle style,
+  }) {
+    final base = context.colors.isDark
+        ? context.colors.bgDark
+        : const Color(0xFF0D1117);
+    final isBottom = style == WaveformStyle.bottom;
+
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: isBottom
+                  ? [
+                      base.withValues(alpha: 0.56),
+                      base.withValues(alpha: 0.12),
+                      base.withValues(alpha: 0.62),
+                      base.withValues(alpha: 0.94),
+                    ]
+                  : [
+                      base.withValues(alpha: 0.60),
+                      base.withValues(alpha: 0.20),
+                      base.withValues(alpha: 0.56),
+                      base.withValues(alpha: 0.20),
+                      base.withValues(alpha: 0.70),
+                    ],
+              stops: isBottom
+                  ? const [0.0, 0.26, 0.64, 1.0]
+                  : const [0.0, 0.22, 0.50, 0.78, 1.0],
+            ),
+          ),
+        ),
+        DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: RadialGradient(
+              center: Alignment(0, isBottom ? -0.16 : 0),
+              radius: 0.95,
+              colors: [
+                base.withValues(alpha: 0.0),
+                base.withValues(alpha: isBottom ? 0.60 : 0.78),
+              ],
+              stops: isBottom ? const [0.52, 1.0] : const [0.42, 1.0],
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

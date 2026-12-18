@@ -115,6 +115,7 @@ class _PlayPauseButtonState extends State<_PlayPauseButton>
     with SingleTickerProviderStateMixin {
   late AnimationController _animController;
   late Animation<double> _scaleAnimation;
+  bool _isHovered = false;
 
   @override
   void initState() {
@@ -136,40 +137,57 @@ class _PlayPauseButtonState extends State<_PlayPauseButton>
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTapDown: (_) => _animController.forward(),
-      onTapUp: (_) {
-        _animController.reverse();
-        widget.onPressed?.call();
-      },
-      onTapCancel: () => _animController.reverse(),
-      child: _ScaleAnimatedWidget(
-        listenable: _scaleAnimation,
-        builder: (context, child) {
-          return Transform.scale(scale: _scaleAnimation.value, child: child);
+    final primary = Theme.of(context).colorScheme.primary;
+    final bgColor = _isHovered
+        ? Color.lerp(primary, Colors.white, 0.12)!
+        : primary;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _isHovered = true),
+      onExit: (_) => setState(() => _isHovered = false),
+      child: GestureDetector(
+        onTapDown: (_) => _animController.forward(),
+        onTapUp: (_) {
+          _animController.reverse();
+          widget.onPressed?.call();
         },
-        child: Container(
-          width: 64,
-          height: 64,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: Theme.of(context).colorScheme.primary,
-          ),
-          child: widget.isLoading
-              ? Padding(
-                  padding: EdgeInsets.all(18),
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2.5,
-                    color: context.colors.bgDarkest,
-                  ),
-                )
-              : Icon(
-                  widget.isPlaying
-                      ? Icons.pause_rounded
-                      : Icons.play_arrow_rounded,
-                  color: context.colors.bgDarkest,
-                  size: 36,
+        onTapCancel: () => _animController.reverse(),
+        child: _ScaleAnimatedWidget(
+          listenable: _scaleAnimation,
+          builder: (context, child) {
+            return Transform.scale(scale: _scaleAnimation.value, child: child);
+          },
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 150),
+            width: 64,
+            height: 64,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: bgColor,
+              boxShadow: [
+                BoxShadow(
+                  color: primary.withValues(alpha: _isHovered ? 0.45 : 0.30),
+                  blurRadius: _isHovered ? 22 : 16,
+                  offset: const Offset(0, 4),
                 ),
+              ],
+            ),
+            child: widget.isLoading
+                ? Padding(
+                    padding: const EdgeInsets.all(18),
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.5,
+                      color: context.colors.bgDarkest,
+                    ),
+                  )
+                : Icon(
+                    widget.isPlaying
+                        ? Icons.pause_rounded
+                        : Icons.play_arrow_rounded,
+                    color: context.colors.bgDarkest,
+                    size: 36,
+                  ),
+          ),
         ),
       ),
     );

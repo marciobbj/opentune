@@ -57,8 +57,11 @@ class AlbumDetailView extends StatelessWidget {
   Widget build(BuildContext context) {
     final primary = Theme.of(context).colorScheme.primary;
     final durationLabel = AlbumGroup.formatTotalDuration(album.totalDuration);
-    final hasArt =
-        album.albumArtPath != null && File(album.albumArtPath!).existsSync();
+    final swipeThreshold = LibraryTrackTile.swipeThresholdForWidth(
+      MediaQuery.sizeOf(context).width,
+    );
+    final artPath = album.albumArtPath;
+    final hasArt = artPath != null && artPath.isNotEmpty;
     final allAlbumSelected =
         album.tracks.isNotEmpty &&
         album.tracks.every((t) => selectedTrackIds.contains(t.id));
@@ -164,6 +167,7 @@ class AlbumDetailView extends StatelessWidget {
             child: Stack(
               children: [
                 CustomScrollView(
+                  cacheExtent: 300.0,
                   slivers: [
                     // Album hero header + full-width balanced action buttons
                     SliverToBoxAdapter(
@@ -373,34 +377,40 @@ class AlbumDetailView extends StatelessWidget {
                         16,
                         isSelectionMode ? 100 : 28,
                       ),
-                      sliver: SliverList(
-                        delegate: SliverChildBuilderDelegate((context, index) {
-                          final track = album.tracks[index];
-                          final isSelected = selectedTrackIds.contains(
-                            track.id,
-                          );
-                          return LibraryTrackTile(
-                            key: ValueKey(
-                              'album_track_${track.id ?? track.filePath}',
-                            ),
-                            track: track,
-                            isSelectionMode: isSelectionMode,
-                            isSelected: isSelected,
-                            isFavorite: favorites.contains(track.id),
-                            onToggleFavorite: () => onToggleFavorite(track),
-                            onTap: isSelectionMode
-                                ? () => onToggleTrackSelection(track)
-                                : () => onTapTrack(track),
-                            onLongPress: isSelectionMode
-                                ? null
-                                : () => onEnterSelectionMode(track),
-                            onAddToQueue: () => onAddTrackToQueue(track),
-                            onAddToPlaylist: () => onAddTrackToPlaylist(track),
-                            onEditTrack: () => onEditTrack(track),
-                            onCopyMetadata: () => onCopyMetadata(track),
-                            onRemoveFromLibrary: () => onRemoveTrack(track),
-                          );
-                        }, childCount: album.tracks.length),
+                      sliver: SliverFixedExtentList(
+                        itemExtent: LibraryTrackTile.itemExtent,
+                        delegate: SliverChildBuilderDelegate(
+                          (context, index) {
+                            final track = album.tracks[index];
+                            final isSelected = selectedTrackIds.contains(
+                              track.id,
+                            );
+                            return LibraryTrackTile(
+                              key: ValueKey(
+                                'album_track_${track.id ?? track.filePath}',
+                              ),
+                              track: track,
+                              isSelectionMode: isSelectionMode,
+                              isSelected: isSelected,
+                              isFavorite: favorites.contains(track.id),
+                              swipeThreshold: swipeThreshold,
+                              onToggleFavorite: () => onToggleFavorite(track),
+                              onTap: isSelectionMode
+                                  ? () => onToggleTrackSelection(track)
+                                  : () => onTapTrack(track),
+                              onLongPress: isSelectionMode
+                                  ? null
+                                  : () => onEnterSelectionMode(track),
+                              onAddToQueue: () => onAddTrackToQueue(track),
+                              onAddToPlaylist: () => onAddTrackToPlaylist(track),
+                              onEditTrack: () => onEditTrack(track),
+                              onCopyMetadata: () => onCopyMetadata(track),
+                              onRemoveFromLibrary: () => onRemoveTrack(track),
+                            );
+                          },
+                          childCount: album.tracks.length,
+                          addAutomaticKeepAlives: false,
+                        ),
                       ),
                     ),
                   ],

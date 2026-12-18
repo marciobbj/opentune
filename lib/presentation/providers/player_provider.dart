@@ -117,11 +117,13 @@ class PlayerState {
 class PlayerNotifier extends StateNotifier<PlayerState> {
   static const String _lastTrackIdKey = 'last_played_track_id';
   static const String _volumeKey = 'last_played_volume';
+  static const Duration _positionEmitInterval = Duration(milliseconds: 80);
 
   final AudioPlayer _player;
   final Ref _ref;
   final List<StreamSubscription> _subscriptions = [];
   Timer? _persistTimer;
+  DateTime? _lastPositionEmitTime;
   int _loadGeneration = 0;
   bool _isShuttingDown = false;
   String? _activeBookmarkPath;
@@ -180,15 +182,33 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
   void _listenToPlayer() {
     _subscriptions.add(
       _player.positionStream.listen((pos) {
-        state = state.copyWith(position: pos);
         _checkLoopBoundary(pos);
+        if (pos == state.position) return;
+
+        // just_audio_media_kit forwards every mpv time-pos event (20-60 Hz),
+        // which would trigger excessive UI rebuilds even though the playhead
+        // moves <1 px per ~100 ms on typical tracks. Throttle steady playback
+        // emissions while always updating immediately on second boundaries,
+        // seeks/jumps, and paused/initial transitions.
+        final now = DateTime.now();
+        final lastEmit = _lastPositionEmitTime;
+        final shouldEmit =
+            !state.isPlaying ||
+            pos.inSeconds != state.position.inSeconds ||
+            lastEmit == null ||
+            now.difference(lastEmit) >= _positionEmitInterval ||
+            (pos - state.position).abs() >= const Duration(seconds: 1);
+        if (!shouldEmit) return;
+
+        _lastPositionEmitTime = now;
+        state = state.copyWith(position: pos);
         _scheduleStateSave();
       }),
     );
 
     _subscriptions.add(
       _player.durationStream.listen((dur) {
-        if (dur != null) {
+        if (dur != null && dur != state.duration) {
           state = state.copyWith(duration: dur);
         }
       }),
@@ -196,19 +216,22 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
 
     _subscriptions.add(
       _player.playingStream.listen((playing) {
-        state = state.copyWith(isPlaying: playing);
+        if (playing != state.isPlaying) {
+          _lastPositionEmitTime = null;
+          state = state.copyWith(isPlaying: playing);
+        }
       }),
     );
 
-    _subscriptions.add(
-      _player.bufferedPositionStream.listen((buf) {
-        state = state.copyWith(bufferedPosition: buf);
-      }),
-    );
+    // Note: bufferedPositionStream is intentionally not subscribed because no
+    // consumer reads PlayerState.bufferedPosition, and mpv's demuxer-cache-time
+    // fires at high frequency during playback.
 
     _subscriptions.add(
       _player.volumeStream.listen((vol) {
-        state = state.copyWith(volume: vol);
+        if (vol != state.volume) {
+          state = state.copyWith(volume: vol);
+        }
       }),
     );
 
@@ -291,8 +314,58 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
     }
   }
 
+  /// Runs [action] while releasing the audio file handle if [track] is
+  /// currently loaded in the player (important on Windows where an open media
+  /// handle blocks replacing the file in place), then reloads it at the same
+  /// position and playback state.
+  Future<T> runWithTrackReleased<T>(
+    Track track,
+    Future<T> Function() action, {
+    Track Function()? getUpdatedTrack,
+  }) async {
+    final current = state.currentTrack;
+    final isCurrent =
+        current != null &&
+        ((track.id != null && current.id == track.id) ||
+            current.filePath == track.filePath);
+    if (!isCurrent) {
+      return await action();
+    }
+
+    final wasPlaying = state.isPlaying;
+    final prevPosition = state.position;
+    final prevWaveform = state.waveformData;
+
+    try {
+      await _player.stop();
+    } catch (_) {}
+    await _releaseActiveBookmark();
+
+    try {
+      return await action();
+    } finally {
+      final trackToReload = getUpdatedTrack?.call() ?? state.currentTrack ?? track;
+      try {
+        await loadTrack(trackToReload, startFromBeginning: true);
+        if (prevWaveform != null && state.waveformData == null) {
+          state = state.copyWith(waveformData: prevWaveform);
+        }
+        if (prevPosition > Duration.zero) {
+          await seek(prevPosition);
+        }
+        if (wasPlaying) {
+          await play();
+        }
+      } catch (_) {
+        // Leave state updated even if reload fails.
+        updateCurrentTrackMetadata(trackToReload);
+      }
+    }
+  }
+
   Future<void> loadTrack(Track track, {bool startFromBeginning = false}) async {
     final loadId = ++_loadGeneration;
+    _lastPositionEmitTime = null;
     _persistTimer?.cancel();
     state = state.copyWith(
       isLoading: true,
@@ -583,10 +656,12 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
   }
 
   Future<void> play() async {
+    _lastPositionEmitTime = null;
     await _player.play();
   }
 
   Future<void> pause() async {
+    _lastPositionEmitTime = null;
     await _player.pause();
     _saveCurrentState();
   }
@@ -609,6 +684,7 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
   }
 
   Future<void> seek(Duration position) async {
+    _lastPositionEmitTime = null;
     await _player.seek(position);
     _scheduleStateSave();
   }
