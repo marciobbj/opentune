@@ -543,5 +543,46 @@ void main() {
         isFalse,
       );
     });
+
+    test('WaveformPainter adapts unplayedBaseColor for light, dark, and album-art surfaces', () {
+      const paleInactive = Color(0xFFE2E8F0);
+      final lightPlain = WaveformPainter(
+        waveformData: const [0.2, 0.8],
+        progress: 0.5,
+        duration: const Duration(minutes: 1),
+        sections: const [],
+        primaryColor: Colors.purple,
+        mutedColor: Colors.grey,
+        inactiveColor: paleInactive,
+        isDark: false,
+        hasAlbumArt: false,
+      );
+      final lightOverArt = WaveformPainter(
+        waveformData: const [0.2, 0.8],
+        progress: 0.5,
+        duration: const Duration(minutes: 1),
+        sections: const [],
+        primaryColor: Colors.purple,
+        mutedColor: Colors.grey,
+        inactiveColor: paleInactive,
+        isDark: false,
+        hasAlbumArt: true,
+      );
+      final darkPlain = WaveformPainter(
+        waveformData: const [0.2, 0.8],
+        progress: 0.5,
+        duration: const Duration(minutes: 1),
+        sections: const [],
+        primaryColor: Colors.purple,
+        mutedColor: Colors.grey,
+        inactiveColor: paleInactive,
+        isDark: true,
+        hasAlbumArt: false,
+      );
+
+      expect(lightPlain.unplayedBaseColor.computeLuminance(), lessThan(0.15));
+      expect(lightOverArt.unplayedBaseColor, Colors.white);
+      expect(darkPlain.unplayedBaseColor, Colors.white);
+    });
   });
 }
