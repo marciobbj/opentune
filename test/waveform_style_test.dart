@@ -11,9 +11,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:opentune/core/utils/album_art_cache.dart';
 import 'package:opentune/domain/entities/section.dart';
+import 'package:opentune/domain/entities/track_settings.dart';
 import 'package:opentune/domain/entities/waveform_style.dart';
+import 'package:opentune/presentation/providers/player_provider.dart';
 import 'package:opentune/presentation/providers/settings_provider.dart';
 import 'package:opentune/presentation/screens/player/widgets/bottom_controls.dart';
+import 'package:opentune/presentation/screens/player/widgets/top_bar.dart';
 import 'package:opentune/presentation/screens/player/widgets/waveform_bars.dart';
 import 'package:opentune/presentation/screens/player/widgets/waveform_view.dart';
 import 'package:opentune/presentation/screens/settings/settings_screen.dart';
@@ -367,5 +370,178 @@ void main() {
         );
       },
     );
+
+    testWidgets(
+      'TopBar section timeline aligns horizontally with WaveformView and handles tap to seek/select',
+      (tester) async {
+        Section? tappedSection;
+        Duration? soughtTo;
+        final section = Section(
+          id: 1,
+          trackId: 1,
+          label: 'Verse',
+          startTime: const Duration(seconds: 10),
+          endTime: const Duration(seconds: 30),
+          color: Colors.green,
+          orderIndex: 0,
+        );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ThemeData.dark(),
+            home: Scaffold(
+              body: SizedBox(
+                width: 800,
+                height: 400,
+                child: Column(
+                  children: [
+                    TopBar(
+                      trackTitle: 'Song',
+                      trackArtist: 'Artist',
+                      duration: const Duration(seconds: 100),
+                      position: const Duration(microseconds: -1),
+                      sections: [section],
+                      onSectionTap: (s) => tappedSection = s,
+                      onSeek: (d) => soughtTo = d,
+                    ),
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: WaveformView(
+                          waveformData: generateDemoWaveform(60),
+                          progress: 0.0,
+                          duration: const Duration(seconds: 100),
+                          position: Duration.zero,
+                          sections: [section],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final waveformPaint = find.byWidgetPredicate(
+          (w) => w is CustomPaint && w.painter is WaveformPainter,
+        );
+        final waveformRect = tester.getRect(waveformPaint);
+        expect(waveformRect.left, closeTo(16.0, 0.01));
+        expect(waveformRect.width, closeTo(768.0, 0.01));
+
+        final pillFinder = find.ancestor(
+          of: find.text('Verse'),
+          matching: find.byType(AnimatedContainer),
+        );
+        final pillRect = tester.getRect(pillFinder);
+        expect(
+          pillRect.left,
+          closeTo(waveformRect.left + waveformRect.width * 0.10, 0.01),
+        );
+        expect(
+          pillRect.right,
+          closeTo(waveformRect.left + waveformRect.width * 0.30, 0.01),
+        );
+
+        // Tapping the pill selects the section.
+        await tester.tap(find.text('Verse'));
+        await tester.pump();
+        expect(tappedSection?.id, 1);
+
+        // Tapping empty area at 75% of the timeline seeks to ~75s.
+        await tester.tapAt(
+          Offset(
+            waveformRect.left + waveformRect.width * 0.75,
+            pillRect.center.dy,
+          ),
+        );
+        await tester.pump();
+        expect(soughtTo, isNotNull);
+        expect(soughtTo!.inSeconds, closeTo(75, 1));
+      },
+    );
+
+    test('shouldClearLoopAfterDeletingSection clears only loops bound to the deleted section', () {
+      const verse = Section(
+        id: 1,
+        trackId: 1,
+        label: 'Verse',
+        startTime: Duration(seconds: 10),
+        endTime: Duration(seconds: 30),
+        color: Colors.green,
+        orderIndex: 0,
+      );
+      const chorus = Section(
+        id: 2,
+        trackId: 1,
+        label: 'Chorus',
+        startTime: Duration(seconds: 30),
+        endTime: Duration(seconds: 60),
+        color: Colors.blue,
+        orderIndex: 1,
+      );
+      const duplicateBounds = Section(
+        id: 3,
+        trackId: 1,
+        label: 'Verse copy',
+        startTime: Duration(seconds: 10),
+        endTime: Duration(seconds: 30),
+        color: Colors.orange,
+        orderIndex: 2,
+      );
+      const boundActive = TrackSettings(
+        trackId: 1,
+        loopStart: Duration(seconds: 10),
+        loopEnd: Duration(seconds: 30),
+        loopEnabled: true,
+      );
+      const boundInactive = TrackSettings(
+        trackId: 1,
+        loopStart: Duration(seconds: 10),
+        loopEnd: Duration(seconds: 30),
+        loopEnabled: false,
+      );
+      const customLoop = TrackSettings(
+        trackId: 1,
+        loopStart: Duration(seconds: 15),
+        loopEnd: Duration(seconds: 45),
+        loopEnabled: true,
+      );
+
+      expect(
+        PlayerNotifier.shouldClearLoopAfterDeletingSection(
+          deletedSection: verse,
+          settings: boundActive,
+          remainingSections: const [chorus],
+        ),
+        isTrue,
+      );
+      expect(
+        PlayerNotifier.shouldClearLoopAfterDeletingSection(
+          deletedSection: verse,
+          settings: boundInactive,
+          remainingSections: const [],
+        ),
+        isTrue,
+      );
+      expect(
+        PlayerNotifier.shouldClearLoopAfterDeletingSection(
+          deletedSection: verse,
+          settings: customLoop,
+          remainingSections: const [chorus],
+        ),
+        isFalse,
+      );
+      expect(
+        PlayerNotifier.shouldClearLoopAfterDeletingSection(
+          deletedSection: verse,
+          settings: boundActive,
+          remainingSections: const [chorus, duplicateBounds],
+        ),
+        isFalse,
+      );
+    });
   });
 }

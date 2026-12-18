@@ -332,7 +332,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                               : -1;
                           final topBarPosition = activeSectionIdx >= 0
                               ? ref.read(playerProvider).position
-                              : Duration.zero;
+                              : const Duration(microseconds: -1);
                           return TopBar(
                             trackTitle: currentTrack?.title ?? 'No Track Loaded',
                             trackArtist: currentTrack != null
@@ -361,9 +361,43 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                             isQueueOpen: _showQueuePanel,
                             hasTrack: currentTrack != null,
                             queueCount: queue.length,
+                            onSectionTap: (section) =>
+                                notifier.seekToSection(section),
                             onSectionUpdated: (section) =>
                                 notifier.updateSection(section),
                             onSectionDragging: _onSectionDragging,
+                            onSeek: (pos) => notifier.seek(pos),
+                            timelineProgress:
+                                sections.isNotEmpty && duration > Duration.zero
+                                ? RepaintBoundary(
+                                    child: Consumer(
+                                      builder: (context, ref, _) {
+                                        final pos = isPlayerTabActive
+                                            ? ref.watch(
+                                                playerProvider.select(
+                                                  (s) => s.position,
+                                                ),
+                                              )
+                                            : ref.read(playerProvider).position;
+                                        final frac =
+                                            (pos.inMilliseconds /
+                                                    duration.inMilliseconds)
+                                                .clamp(0.0, 1.0);
+                                        return CustomPaint(
+                                          painter: _TimelineProgressPainter(
+                                            progress: frac,
+                                            color: Theme.of(
+                                              context,
+                                            ).colorScheme.primary,
+                                            cursorColor: context.colors.isDark
+                                                ? Colors.white
+                                                : const Color(0xFF0F172A),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                  )
+                                : null,
                             draggingSection: _draggingSection,
                           );
                         },
@@ -2222,5 +2256,55 @@ class _TimeInputRow extends StatelessWidget {
         ],
       ),
     );
+  }
+}
+
+class _TimelineProgressPainter extends CustomPainter {
+  final double progress;
+  final Color color;
+  final Color cursorColor;
+
+  const _TimelineProgressPainter({
+    required this.progress,
+    required this.color,
+    required this.cursorColor,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.width <= 0) return;
+    final x = progress.clamp(0.0, 1.0) * size.width;
+    const barTop = 12.0;
+    const barHeight = 3.0;
+
+    if (x > 0) {
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(0, barTop, x, barHeight),
+          const Radius.circular(2),
+        ),
+        Paint()..color = color.withValues(alpha: 0.75),
+      );
+    }
+
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(
+          (x - 0.75).clamp(0.0, size.width - 1.5),
+          2,
+          1.5,
+          size.height - 4,
+        ),
+        const Radius.circular(1),
+      ),
+      Paint()..color = cursorColor.withValues(alpha: 0.9),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _TimelineProgressPainter old) {
+    return old.progress != progress ||
+        old.color != color ||
+        old.cursorColor != cursorColor;
   }
 }
