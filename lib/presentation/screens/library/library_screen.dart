@@ -19,6 +19,7 @@ import '../../providers/favorites_provider.dart';
 import '../../shared/metadata_actions.dart';
 import '../../shared/playlist_art_mosaic.dart';
 import '../../shared/scroll_to_top_button.dart';
+import '../../shared/share_card_actions.dart';
 import 'album_detail_screen.dart';
 import 'playlist_detail_screen.dart';
 import 'widgets/library_track_tile.dart';
@@ -573,6 +574,13 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
         onBack: _closeDetail,
         onPlayAlbum: () => _playAlbum(activeAlbum),
         onAddAlbumToQueue: () => _addAlbumToQueue(activeAlbum),
+        onShareAlbum: activeAlbum.tracks.isEmpty
+            ? null
+            : () => shareAlbumCard(
+                context,
+                album: activeAlbum,
+                primaryColor: Theme.of(context).colorScheme.primary,
+              ),
         onTapTrack: _openTrackInPlayer,
         onEnterSelectionMode: _enterSelectionMode,
         onToggleTrackSelection: _toggleTrackSelection,
