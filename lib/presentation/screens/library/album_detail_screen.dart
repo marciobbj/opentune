@@ -15,6 +15,7 @@ class AlbumDetailView extends StatelessWidget {
   final VoidCallback onBack;
   final VoidCallback onPlayAlbum;
   final VoidCallback onAddAlbumToQueue;
+  final VoidCallback? onShareAlbum;
   final void Function(Track track) onTapTrack;
   final void Function(Track track) onEnterSelectionMode;
   final void Function(Track track) onToggleTrackSelection;
@@ -38,6 +39,7 @@ class AlbumDetailView extends StatelessWidget {
     required this.onBack,
     required this.onPlayAlbum,
     required this.onAddAlbumToQueue,
+    this.onShareAlbum,
     required this.onTapTrack,
     required this.onEnterSelectionMode,
     required this.onToggleTrackSelection,
@@ -159,6 +161,15 @@ class AlbumDetailView extends StatelessWidget {
                       ),
                     ),
                   ),
+                  if (onShareAlbum != null) ...[
+                    const Spacer(),
+                    IconButton(
+                      icon: const Icon(Icons.ios_share_rounded, size: 20),
+                      color: context.colors.textSecondary,
+                      onPressed: onShareAlbum,
+                      tooltip: 'Share Album',
+                    ),
+                  ],
                 ],
               ),
             ),
