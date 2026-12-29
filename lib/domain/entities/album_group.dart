@@ -31,6 +31,81 @@ class AlbumGroup {
 
   int get trackCount => tracks.length;
 
+  /// Whether at least one track in this album has a positive track number.
+  bool get hasTrackNumbers =>
+      tracks.any((t) => t.trackNumber != null && t.trackNumber! > 0);
+
+  /// Whether this album spans multiple discs.
+  bool get isMultiDisc {
+    final discs = <int>{};
+    for (final t in tracks) {
+      final disc = t.discNumber;
+      if (disc != null && disc > 0) {
+        if (disc > 1) return true;
+        discs.add(disc);
+      }
+    }
+    return discs.length > 1;
+  }
+
+  /// Display label for [track]'s position inside this album, or `null` when
+  /// the track has no track number metadata.
+  String? formatTrackNumberLabel(Track track) {
+    final num = track.trackNumber;
+    if (num == null || num <= 0) return null;
+    if (isMultiDisc) {
+      final disc = (track.discNumber != null && track.discNumber! > 0)
+          ? track.discNumber!
+          : 1;
+      return '$disc.$num';
+    }
+    return '$num';
+  }
+
+  /// Compares two tracks within the same album by disc number, track number,
+  /// and finally title (case-insensitive).
+  ///
+  /// Tracks with a valid `trackNumber` appear before tracks without one.
+  static int compareAlbumTracks(Track a, Track b) {
+    final aTrack = (a.trackNumber != null && a.trackNumber! > 0)
+        ? a.trackNumber
+        : null;
+    final bTrack = (b.trackNumber != null && b.trackNumber! > 0)
+        ? b.trackNumber
+        : null;
+
+    if (aTrack != null && bTrack != null) {
+      final aDisc = (a.discNumber != null && a.discNumber! > 0)
+          ? a.discNumber!
+          : 1;
+      final bDisc = (b.discNumber != null && b.discNumber! > 0)
+          ? b.discNumber!
+          : 1;
+      final discCmp = aDisc.compareTo(bDisc);
+      if (discCmp != 0) return discCmp;
+
+      final trackCmp = aTrack.compareTo(bTrack);
+      if (trackCmp != 0) return trackCmp;
+    } else if (aTrack != null || bTrack != null) {
+      return aTrack != null ? -1 : 1;
+    } else {
+      final aDisc = (a.discNumber != null && a.discNumber! > 0)
+          ? a.discNumber
+          : null;
+      final bDisc = (b.discNumber != null && b.discNumber! > 0)
+          ? b.discNumber
+          : null;
+      if (aDisc != null && bDisc != null) {
+        final discCmp = aDisc.compareTo(bDisc);
+        if (discCmp != 0) return discCmp;
+      } else if (aDisc != null || bDisc != null) {
+        return aDisc != null ? -1 : 1;
+      }
+    }
+
+    return a.title.toLowerCase().compareTo(b.title.toLowerCase());
+  }
+
   Duration get totalDuration {
     var totalMs = 0;
     for (final track in tracks) {
@@ -74,9 +149,7 @@ class AlbumGroup {
       final key = entry.key;
       final isUnknown = key.isEmpty;
       final albumTracks = List<Track>.from(entry.value)
-        ..sort(
-          (a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()),
-        );
+        ..sort(compareAlbumTracks);
 
       final artistLabel = _resolveArtistLabel(albumTracks);
       final artPath = _resolveAlbumArtPath(albumTracks);

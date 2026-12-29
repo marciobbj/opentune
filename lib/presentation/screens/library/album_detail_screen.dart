@@ -405,6 +405,11 @@ class AlbumDetailView extends StatelessWidget {
                               isSelected: isSelected,
                               isFavorite: favorites.contains(track.id),
                               swipeThreshold: swipeThreshold,
+                              leadingNumberLabel: album.formatTrackNumberLabel(
+                                track,
+                              ),
+                              reserveLeadingNumberSpace: album.hasTrackNumbers,
+                              leadingNumberWidth: album.isMultiDisc ? 34.0 : 24.0,
                               onToggleFavorite: () => onToggleFavorite(track),
                               onTap: isSelectionMode
                                   ? () => onToggleTrackSelection(track)

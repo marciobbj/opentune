@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/theme/app_colors.dart';
 import '../../core/utils/track_metadata_service.dart';
@@ -42,6 +43,10 @@ class _EditTrackDialogState extends State<EditTrackDialog> {
   late final TextEditingController _titleController;
   late final TextEditingController _artistController;
   late final TextEditingController _albumController;
+  late final TextEditingController _trackNumberController;
+  late final TextEditingController _discNumberController;
+
+  static const Set<String> _primaryManagedKeys = {'track', 'disc'};
 
   final Map<String, TextEditingController> _extraControllers = {};
   final Map<String, String> _initialExtraValues = {};
@@ -60,6 +65,12 @@ class _EditTrackDialogState extends State<EditTrackDialog> {
     _titleController = TextEditingController(text: widget.track.title);
     _artistController = TextEditingController(text: widget.track.artist);
     _albumController = TextEditingController(text: widget.track.album);
+    _trackNumberController = TextEditingController(
+      text: widget.track.trackNumber?.toString() ?? '',
+    );
+    _discNumberController = TextEditingController(
+      text: widget.track.discNumber?.toString() ?? '',
+    );
     _checkWriteAvailability();
   }
 
@@ -68,6 +79,8 @@ class _EditTrackDialogState extends State<EditTrackDialog> {
     _titleController.dispose();
     _artistController.dispose();
     _albumController.dispose();
+    _trackNumberController.dispose();
+    _discNumberController.dispose();
     for (final c in _extraControllers.values) {
       c.dispose();
     }
@@ -117,7 +130,8 @@ class _EditTrackDialogState extends State<EditTrackDialog> {
 
   void _initExtraControllers(TrackFileMetadata meta) {
     final keys = <String>[
-      for (final spec in TrackMetadataService.extendedFields) spec.key,
+      for (final spec in TrackMetadataService.extendedFields)
+        if (!_primaryManagedKeys.contains(spec.key)) spec.key,
       ...meta.customKeys,
     ];
     for (final key in keys) {
@@ -133,15 +147,36 @@ class _EditTrackDialogState extends State<EditTrackDialog> {
     if (next) _ensureMetadataLoaded();
   }
 
+  static String? _formatNumberTagForWrite(int? value, String? originalTag) {
+    if (value == null || value <= 0) return null;
+    if (originalTag != null && originalTag.contains('/')) {
+      final totalPart = originalTag.split('/').skip(1).join('/').trim();
+      if (totalPart.isNotEmpty) {
+        return '$value/$totalPart';
+      }
+    }
+    return '$value';
+  }
+
   void _save() {
     final title = _titleController.text.trim();
     final artist = _artistController.text.trim();
     final album = _albumController.text.trim();
+    final trackNumber = TrackMetadataService.parseLeadingPositiveInt(
+      _trackNumberController.text,
+    );
+    final discNumber = TrackMetadataService.parseLeadingPositiveInt(
+      _discNumberController.text,
+    );
 
     final updatedTrack = widget.track.copyWith(
       title: title,
       artist: artist,
       album: album,
+      trackNumber: trackNumber,
+      clearTrackNumber: trackNumber == null,
+      discNumber: discNumber,
+      clearDiscNumber: discNumber == null,
       updatedAt: DateTime.now(),
     );
 
@@ -152,6 +187,25 @@ class _EditTrackDialogState extends State<EditTrackDialog> {
       tagsToSet['title'] = title;
       tagsToSet['artist'] = artist;
       tagsToSet['album'] = album;
+
+      final origTrackTag = _fileMeta?.valueOf('track');
+      final formattedTrack = _formatNumberTagForWrite(
+        trackNumber,
+        origTrackTag,
+      );
+      if (formattedTrack != null) {
+        tagsToSet['track'] = formattedTrack;
+      } else if (origTrackTag != null && origTrackTag.isNotEmpty) {
+        tagsToRemove.add('track');
+      }
+
+      final origDiscTag = _fileMeta?.valueOf('disc');
+      final formattedDisc = _formatNumberTagForWrite(discNumber, origDiscTag);
+      if (formattedDisc != null) {
+        tagsToSet['disc'] = formattedDisc;
+      } else if (origDiscTag != null && origDiscTag.isNotEmpty) {
+        tagsToRemove.add('disc');
+      }
 
       for (final entry in _extraControllers.entries) {
         final key = entry.key;
@@ -231,6 +285,30 @@ class _EditTrackDialogState extends State<EditTrackDialog> {
                         controller: _albumController,
                         label: 'Album',
                         icon: Icons.album_rounded,
+                      ),
+                      const SizedBox(height: 14),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _buildTextField(
+                              controller: _trackNumberController,
+                              label: 'Track #',
+                              hintText: 'e.g. 1',
+                              icon: Icons.tag_rounded,
+                              numericOnly: true,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: _buildTextField(
+                              controller: _discNumberController,
+                              label: 'Disc #',
+                              hintText: 'e.g. 1',
+                              icon: Icons.disc_full_rounded,
+                              numericOnly: true,
+                            ),
+                          ),
+                        ],
                       ),
                       const SizedBox(height: 14),
                       WriteToFileToggle(
@@ -333,6 +411,14 @@ class _EditTrackDialogState extends State<EditTrackDialog> {
     if ((meta.valueOf('album') ?? '') != widget.track.album) {
       primaryDiffs['Album (in file)'] = meta.valueOf('album');
     }
+    if (TrackMetadataService.parseLeadingPositiveInt(meta.valueOf('track')) !=
+        widget.track.trackNumber) {
+      primaryDiffs['Track (in file)'] = meta.valueOf('track');
+    }
+    if (TrackMetadataService.parseLeadingPositiveInt(meta.valueOf('disc')) !=
+        widget.track.discNumber) {
+      primaryDiffs['Disc (in file)'] = meta.valueOf('disc');
+    }
 
     return Container(
       width: double.infinity,
@@ -422,15 +508,16 @@ class _EditTrackDialogState extends State<EditTrackDialog> {
               style: TextStyle(color: colors.textMuted, fontSize: 11),
             ),
             const SizedBox(height: 10),
-            for (final spec in TrackMetadataService.extendedFields) ...[
-              _buildExtraTextField(
-                controller: _extraControllers[spec.key]!,
-                label: spec.label,
-                hint: spec.hint,
-                multiline: spec.multiline,
-              ),
-              const SizedBox(height: 10),
-            ],
+            for (final spec in TrackMetadataService.extendedFields)
+              if (!_primaryManagedKeys.contains(spec.key)) ...[
+                _buildExtraTextField(
+                  controller: _extraControllers[spec.key]!,
+                  label: spec.label,
+                  hint: spec.hint,
+                  multiline: spec.multiline,
+                ),
+                const SizedBox(height: 10),
+              ],
             if (customKeys.isNotEmpty) ...[
               Divider(
                 height: 16,
@@ -557,13 +644,24 @@ class _EditTrackDialogState extends State<EditTrackDialog> {
     required TextEditingController controller,
     required String label,
     required IconData icon,
+    String? hintText,
+    bool numericOnly = false,
   }) {
     return TextField(
       controller: controller,
+      keyboardType: numericOnly ? TextInputType.number : null,
+      inputFormatters: numericOnly
+          ? [FilteringTextInputFormatter.digitsOnly]
+          : null,
       style: TextStyle(color: context.colors.textPrimary, fontSize: 14),
       decoration: InputDecoration(
         labelText: label,
+        hintText: hintText,
         labelStyle: TextStyle(color: context.colors.textMuted, fontSize: 14),
+        hintStyle: TextStyle(
+          color: context.colors.textMuted.withValues(alpha: 0.45),
+          fontSize: 13,
+        ),
         prefixIcon: Icon(icon, color: context.colors.textMuted, size: 20),
         filled: true,
         fillColor: context.colors.bgElevated,

@@ -3,8 +3,11 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'package:opentune/core/utils/track_metadata_service.dart';
+import 'package:opentune/data/datasources/local_database.dart';
+import 'package:opentune/domain/entities/track.dart';
 
 bool _hasFfmpeg() {
   try {
@@ -69,6 +72,17 @@ Input #0, mp3, from 'song.mp3':
       expect(TrackMetadataService.canonicalizeKey('lyrics-eng'), 'lyrics');
       expect(TrackMetadataService.canonicalizeKey('TRACKNUMBER'), 'track');
       expect(TrackMetadataService.canonicalizeKey('custom_tag'), 'custom_tag');
+    });
+
+    test('parseLeadingPositiveInt parses track/disc strings safely', () {
+      expect(TrackMetadataService.parseLeadingPositiveInt('3/12'), 3);
+      expect(TrackMetadataService.parseLeadingPositiveInt('04'), 4);
+      expect(TrackMetadataService.parseLeadingPositiveInt(' 12 '), 12);
+      expect(TrackMetadataService.parseLeadingPositiveInt('0'), isNull);
+      expect(TrackMetadataService.parseLeadingPositiveInt('0/10'), isNull);
+      expect(TrackMetadataService.parseLeadingPositiveInt(''), isNull);
+      expect(TrackMetadataService.parseLeadingPositiveInt('abc'), isNull);
+      expect(TrackMetadataService.parseLeadingPositiveInt(null), isNull);
     });
 
     test('detectImageExtension inspects magic bytes', () {
@@ -294,6 +308,121 @@ Input #0, mp3, from 'song.mp3':
       expect(res.success, isFalse);
       expect(res.error, contains('.aac'));
       expect(aac.readAsBytesSync(), [1, 2, 3]);
+    });
+  });
+
+  group('TrackMetadataService lightweight order sync', () {
+    late Directory tempDbDir;
+
+    setUpAll(() async {
+      sqfliteFfiInit();
+      databaseFactory = databaseFactoryFfi;
+      tempDbDir = await Directory.systemTemp.createTemp(
+        'ot_order_sync_db_test_',
+      );
+      await LocalDatabase.close();
+      await databaseFactory.setDatabasesPath(tempDbDir.path);
+    });
+
+    tearDownAll(() async {
+      await LocalDatabase.close();
+      if (await tempDbDir.exists()) {
+        await tempDbDir.delete(recursive: true);
+      }
+    });
+
+    test('syncs only missing track/disc numbers in chunks and leaves untagged files null', () async {
+      final now = DateTime(2026, 1, 1);
+      final id1 = await LocalDatabase.insertTrack(
+        Track(
+          title: 'Track One',
+          artist: 'Artist',
+          album: 'Album',
+          filePath: '/virtual/t1.mp3',
+          duration: const Duration(minutes: 3),
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+      final id2 = await LocalDatabase.insertTrack(
+        Track(
+          title: 'Track Two (untagged)',
+          artist: 'Artist',
+          album: 'Album',
+          filePath: '/virtual/t2.mp3',
+          duration: const Duration(minutes: 3),
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+      final id3 = await LocalDatabase.insertTrack(
+        Track(
+          title: 'Track Three (already has number)',
+          artist: 'Artist',
+          album: 'Album',
+          trackNumber: 9,
+          filePath: '/virtual/t3.mp3',
+          duration: const Duration(minutes: 3),
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+      final id4 = await LocalDatabase.insertTrack(
+        Track(
+          title: 'Track Four',
+          artist: 'Artist',
+          album: 'Album',
+          filePath: '/virtual/t4.mp3',
+          duration: const Duration(minutes: 3),
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+
+      final batchCalls = <List<String>>[];
+      final progressEvents = <(int, int, int)>[];
+
+      final res = await TrackMetadataService.syncMissingOrderMetadata(
+        chunkSize: 2,
+        useBookmarks: false,
+        onProgress: (processed, total, updated) {
+          progressEvents.add((processed, total, updated));
+        },
+        batchReader: (paths) async {
+          batchCalls.add(List<String>.from(paths));
+          return {
+            if (paths.contains('/virtual/t1.mp3'))
+              '/virtual/t1.mp3': (trackNumber: 1, discNumber: 1),
+            if (paths.contains('/virtual/t4.mp3'))
+              '/virtual/t4.mp3': (trackNumber: 4, discNumber: 2),
+          };
+        },
+      );
+
+      // Only the 3 tracks without track/disc numbers should be checked (in 2 chunks: 2 + 1).
+      expect(batchCalls, hasLength(2));
+      expect(batchCalls.expand((e) => e).toSet(), {
+        '/virtual/t1.mp3',
+        '/virtual/t2.mp3',
+        '/virtual/t4.mp3',
+      });
+      expect(res.scanned, 3);
+      expect(res.updated, 2);
+      expect(res.cancelled, isFalse);
+      expect(progressEvents, [(2, 3, 1), (3, 3, 2)]);
+
+      final t1 = await LocalDatabase.getTrackById(id1);
+      final t2 = await LocalDatabase.getTrackById(id2);
+      final t3 = await LocalDatabase.getTrackById(id3);
+      final t4 = await LocalDatabase.getTrackById(id4);
+
+      expect(t1?.trackNumber, 1);
+      expect(t1?.discNumber, 1);
+      expect(t2?.trackNumber, isNull);
+      expect(t2?.discNumber, isNull);
+      expect(t3?.trackNumber, 9);
+      expect(t4?.trackNumber, 4);
+      expect(t4?.discNumber, 2);
     });
   });
 }

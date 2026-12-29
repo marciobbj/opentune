@@ -13,7 +13,7 @@ class LocalDatabase {
   static Database? _database;
   static Future<Database>? _initFuture;
   static const String _dbName = 'opentune.db';
-  static const int _dbVersion = 5;
+  static const int _dbVersion = 6;
 
   /// Display name of the built-in favorites playlist.
   static const String favoritesPlaylistName = 'Favorites';
@@ -197,6 +197,8 @@ class LocalDatabase {
         title TEXT NOT NULL,
         artist TEXT NOT NULL,
         album TEXT DEFAULT '',
+        trackNumber INTEGER,
+        discNumber INTEGER,
         albumArtPath TEXT,
         bookmarkData TEXT,
         filePath TEXT NOT NULL UNIQUE,
@@ -287,6 +289,10 @@ class LocalDatabase {
         'ALTER TABLE playlists ADD COLUMN shuffleSeed INTEGER DEFAULT 0',
       );
     }
+    if (oldVersion < 6) {
+      await db.execute('ALTER TABLE tracks ADD COLUMN trackNumber INTEGER');
+      await db.execute('ALTER TABLE tracks ADD COLUMN discNumber INTEGER');
+    }
   }
 
   // ── Track CRUD ──
@@ -328,6 +334,47 @@ class LocalDatabase {
       where: 'id = ?',
       whereArgs: [track.id],
     );
+  }
+
+  /// Updates `trackNumber` and `discNumber` for multiple tracks inside a single
+  /// SQLite transaction to avoid per-track disk fsync overhead on large libraries.
+  static Future<void> updateTracksOrderMetadata(
+    Map<int, ({int? trackNumber, int? discNumber})> updates,
+  ) async {
+    if (updates.isEmpty) return;
+    final db = await database;
+    final now = DateTime.now().toIso8601String();
+    await db.transaction((txn) async {
+      final batch = txn.batch();
+      for (final entry in updates.entries) {
+        final values = <String, Object?>{'updatedAt': now};
+        if (entry.value.trackNumber != null && entry.value.trackNumber! > 0) {
+          values['trackNumber'] = entry.value.trackNumber;
+        }
+        if (entry.value.discNumber != null && entry.value.discNumber! > 0) {
+          values['discNumber'] = entry.value.discNumber;
+        }
+        if (values.length == 1) continue;
+        batch.update(
+          'tracks',
+          values,
+          where: 'id = ?',
+          whereArgs: [entry.key],
+        );
+      }
+      await batch.commit(noResult: true);
+    });
+  }
+
+  /// Returns tracks that have neither `trackNumber` nor `discNumber` set yet.
+  static Future<List<Track>> getTracksMissingOrderMetadata() async {
+    final db = await database;
+    final maps = await db.query(
+      'tracks',
+      where: 'trackNumber IS NULL AND discNumber IS NULL',
+      orderBy: 'id ASC',
+    );
+    return maps.map((m) => Track.fromMap(m)).toList();
   }
 
   static Future<void> deleteTrack(int id) async {

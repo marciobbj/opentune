@@ -25,6 +25,9 @@ class LibraryTrackTile extends StatefulWidget {
   final bool isSelected;
   final bool isFavorite;
   final double swipeThreshold;
+  final String? leadingNumberLabel;
+  final bool reserveLeadingNumberSpace;
+  final double leadingNumberWidth;
 
   const LibraryTrackTile({
     super.key,
@@ -41,6 +44,9 @@ class LibraryTrackTile extends StatefulWidget {
     this.isSelected = false,
     this.isFavorite = false,
     this.swipeThreshold = 0.20,
+    this.leadingNumberLabel,
+    this.reserveLeadingNumberSpace = false,
+    this.leadingNumberWidth = 24.0,
   });
 
   /// Computes a responsive swipe threshold once at the list level instead of
@@ -114,6 +120,26 @@ class _LibraryTrackTileState extends State<LibraryTrackTile> {
                               color: Colors.white,
                             )
                           : null,
+                    ),
+                  ),
+                if (widget.leadingNumberLabel != null ||
+                    widget.reserveLeadingNumberSpace)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 10),
+                    child: SizedBox(
+                      width: widget.leadingNumberWidth,
+                      child: Text(
+                        widget.leadingNumberLabel ?? '',
+                        textAlign: TextAlign.right,
+                        style: TextStyle(
+                          color: colors.textMuted,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.clip,
+                      ),
                     ),
                   ),
                 Container(
