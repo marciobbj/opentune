@@ -11,6 +11,8 @@ Track _makeTrack({
   required String title,
   String artist = 'Artist',
   String album = 'Album',
+  int? trackNumber,
+  int? discNumber,
 }) {
   final now = DateTime(2026, 1, 1);
   return Track(
@@ -18,6 +20,8 @@ Track _makeTrack({
     title: title,
     artist: artist,
     album: album,
+    trackNumber: trackNumber,
+    discNumber: discNumber,
     filePath: '/music/track_$id.mp3',
     duration: const Duration(minutes: 3),
     createdAt: now,
@@ -289,6 +293,151 @@ void main() {
       expect(result!.tagsToSet['bpm'], '140');
       expect(result!.tagsToSet.containsKey('genre'), isFalse);
       expect(result!.tagsToRemove, contains('genre'));
+    });
+
+    testWidgets('allows manually setting and clearing Track # and Disc # without writing file', (tester) async {
+      tester.view.physicalSize = const Size(1280, 1000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final track = _makeTrack(id: 1, title: 'Untagged Song', album: 'My Album');
+      EditTrackResult? result;
+
+      await tester.pumpWidget(
+        _wrap(
+          Builder(
+            builder: (ctx) => ElevatedButton(
+              onPressed: () async {
+                result = await showDialog<EditTrackResult>(
+                  context: ctx,
+                  builder: (_) => EditTrackDialog(
+                    track: track,
+                    writeAvailabilityLoader: () async => const FileWriteAvailability(
+                      supportedOnPlatform: false,
+                      ffmpegAvailable: false,
+                    ),
+                  ),
+                );
+              },
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.widgetWithText(TextField, 'Track #'), '5');
+      await tester.enterText(find.widgetWithText(TextField, 'Disc #'), '2');
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Save'));
+      await tester.pumpAndSettle();
+
+      expect(result, isNotNull);
+      expect(result!.writeToFile, isFalse);
+      expect(result!.updatedTrack.trackNumber, 5);
+      expect(result!.updatedTrack.discNumber, 2);
+
+      // Re-open with saved numbers and clear Track # back to null.
+      final savedTrack = result!.updatedTrack;
+      EditTrackResult? clearedResult;
+      await tester.pumpWidget(
+        _wrap(
+          Builder(
+            builder: (ctx) => ElevatedButton(
+              onPressed: () async {
+                clearedResult = await showDialog<EditTrackResult>(
+                  context: ctx,
+                  builder: (_) => EditTrackDialog(
+                    track: savedTrack,
+                    writeAvailabilityLoader: () async => const FileWriteAvailability(
+                      supportedOnPlatform: false,
+                      ffmpegAvailable: false,
+                    ),
+                  ),
+                );
+              },
+              child: const Text('Open2'),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Open2'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.widgetWithText(TextField, 'Track #'), '');
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Save'));
+      await tester.pumpAndSettle();
+
+      expect(clearedResult, isNotNull);
+      expect(clearedResult!.updatedTrack.trackNumber, isNull);
+      expect(clearedResult!.updatedTrack.discNumber, 2);
+    });
+
+    testWidgets('preserves /total when writing edited Track # to audio file', (tester) async {
+      tester.view.physicalSize = const Size(1280, 1000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final track = _makeTrack(
+        id: 1,
+        title: 'Song',
+        trackNumber: 3,
+        discNumber: 1,
+      );
+      EditTrackResult? result;
+
+      await tester.pumpWidget(
+        _wrap(
+          Builder(
+            builder: (ctx) => ElevatedButton(
+              onPressed: () async {
+                result = await showDialog<EditTrackResult>(
+                  context: ctx,
+                  builder: (_) => EditTrackDialog(
+                    track: track,
+                    writeAvailabilityLoader: () async => const FileWriteAvailability(
+                      supportedOnPlatform: true,
+                      ffmpegAvailable: true,
+                      ffmpegPath: 'ffmpeg',
+                    ),
+                    metadataLoader: (_) async => const TrackFileMetadata(
+                      tags: {
+                        'title': 'Song',
+                        'artist': 'Artist',
+                        'album': 'Album',
+                        'track': '3/12',
+                        'disc': '1/2',
+                      },
+                      format: 'mp3',
+                    ),
+                  ),
+                );
+              },
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(Switch));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.widgetWithText(TextField, 'Track #'), '7');
+      await tester.enterText(find.widgetWithText(TextField, 'Disc #'), '');
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Save & write file'));
+      await tester.pumpAndSettle();
+
+      expect(result, isNotNull);
+      expect(result!.updatedTrack.trackNumber, 7);
+      expect(result!.updatedTrack.discNumber, isNull);
+      expect(result!.tagsToSet['track'], '7/12');
+      expect(result!.tagsToSet.containsKey('disc'), isFalse);
+      expect(result!.tagsToRemove, contains('disc'));
     });
   });
 }

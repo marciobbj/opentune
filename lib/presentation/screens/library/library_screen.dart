@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/bookmark_service.dart';
+import '../../../core/utils/track_metadata_service.dart';
 import '../../../data/datasources/local_database.dart';
 import '../../../domain/entities/album_group.dart';
 import '../../../domain/entities/playlist.dart';
@@ -19,6 +20,7 @@ import '../../providers/favorites_provider.dart';
 import '../../shared/metadata_actions.dart';
 import '../../shared/playlist_art_mosaic.dart';
 import '../../shared/scroll_to_top_button.dart';
+import '../../shared/share_card_actions.dart';
 import 'album_detail_screen.dart';
 import 'playlist_detail_screen.dart';
 import 'widgets/library_track_tile.dart';
@@ -177,7 +179,11 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       }).toList();
       keyed.sort((a, b) {
         final cmp = a.key.compareTo(b.key);
-        return _sortAscending ? cmp : -cmp;
+        if (cmp != 0) return _sortAscending ? cmp : -cmp;
+        if (_sortField == TrackSortField.album) {
+          return AlbumGroup.compareAlbumTracks(a.track, b.track);
+        }
+        return 0;
       });
       tracks = keyed.map((e) => e.track).toList(growable: false);
     }
@@ -573,6 +579,13 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
         onBack: _closeDetail,
         onPlayAlbum: () => _playAlbum(activeAlbum),
         onAddAlbumToQueue: () => _addAlbumToQueue(activeAlbum),
+        onShareAlbum: activeAlbum.tracks.isEmpty
+            ? null
+            : () => shareAlbumCard(
+                context,
+                album: activeAlbum,
+                primaryColor: Theme.of(context).colorScheme.primary,
+              ),
         onTapTrack: _openTrackInPlayer,
         onEnterSelectionMode: _enterSelectionMode,
         onToggleTrackSelection: _toggleTrackSelection,
@@ -1745,20 +1758,25 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
 
   /// Imports a single audio file: reads metadata, creates Track, inserts into DB.
   /// Returns true if the track was actually imported (not a duplicate).
-  Future<bool> _importAudioFile(File f) async {
+  Future<bool> _importAudioFile(
+    File f, {
+    bool skipExistingCheck = false,
+  }) async {
     final filePath = f.path;
-    final existing = await LocalDatabase.getTrackByPath(filePath);
-    if (existing != null) {
-      // If existing track has no bookmark, create one now
-      if (existing.bookmarkData == null) {
-        final bookmark = await BookmarkService.createBookmark(filePath);
-        if (bookmark != null) {
-          await LocalDatabase.updateTrack(
-            existing.copyWith(bookmarkData: bookmark),
-          );
+    if (!skipExistingCheck) {
+      final existing = await LocalDatabase.getTrackByPath(filePath);
+      if (existing != null) {
+        // If existing track has no bookmark, create one now
+        if (existing.bookmarkData == null) {
+          final bookmark = await BookmarkService.createBookmark(filePath);
+          if (bookmark != null) {
+            await LocalDatabase.updateTrack(
+              existing.copyWith(bookmarkData: bookmark),
+            );
+          }
         }
+        return false;
       }
-      return false;
     }
 
     final fileName = filePath.split('/').last;
@@ -1773,6 +1791,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     String metaTitle = nameWithoutExt;
     String metaArtist = 'Unknown Artist';
     String metaAlbum = '';
+    int? metaTrackNumber;
+    int? metaDiscNumber;
     Duration metaDuration = Duration.zero;
     String? albumArtPath;
 
@@ -1786,6 +1806,12 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       }
       if (metadata.album != null && metadata.album!.trim().isNotEmpty) {
         metaAlbum = metadata.album!.trim();
+      }
+      if (metadata.trackNumber != null && metadata.trackNumber! > 0) {
+        metaTrackNumber = metadata.trackNumber;
+      }
+      if (metadata.discNumber != null && metadata.discNumber! > 0) {
+        metaDiscNumber = metadata.discNumber;
       }
       if (metadata.duration != null) {
         metaDuration = metadata.duration!;
@@ -1839,6 +1865,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       title: metaTitle,
       artist: metaArtist,
       album: metaAlbum,
+      trackNumber: metaTrackNumber,
+      discNumber: metaDiscNumber,
       filePath: filePath,
       albumArtPath: albumArtPath,
       bookmarkData: bookmarkData,
@@ -1899,9 +1927,11 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       final dir = Directory(dirPath);
       if (!await dir.exists()) return;
 
-      // Show a scanning indicator
+      // Show a scanning indicator with live progress for large libraries
+      final statusNotifier = ValueNotifier<String>('Scanning directory...');
+      ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? snackController;
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        snackController = ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Row(
               children: [
@@ -1914,44 +1944,116 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
                   ),
                 ),
                 const SizedBox(width: 12),
-                const Text('Scanning directory...'),
+                Expanded(
+                  child: ValueListenableBuilder<String>(
+                    valueListenable: statusNotifier,
+                    builder: (_, label, _) => Text(label),
+                  ),
+                ),
               ],
             ),
             backgroundColor: Theme.of(context).colorScheme.primary,
-            duration: const Duration(seconds: 60),
+            duration: const Duration(minutes: 10),
           ),
         );
+        unawaited(snackController.closed.whenComplete(statusNotifier.dispose));
       }
 
       int imported = 0;
       int scanned = 0;
+      int updatedOrder = 0;
 
-      await for (final entity in dir.list(
-        recursive: true,
-        followLinks: false,
-      )) {
-        if (entity is! File) continue;
-        final ext = entity.path.split('.').last.toLowerCase();
-        if (!_audioExtensions.contains(ext)) continue;
-        scanned++;
-        if (await _importAudioFile(entity)) imported++;
+      try {
+        // Load existing tracks once in memory instead of querying SQLite per file.
+        final existingTracks = await LocalDatabase.getAllTracks();
+        final existingByPath = <String, Track>{
+          for (final t in existingTracks) t.filePath: t,
+        };
+        final tracksMissingOrder = <Track>[];
+
+        await for (final entity in dir.list(
+          recursive: true,
+          followLinks: false,
+        )) {
+          if (entity is! File) continue;
+          final ext = entity.path.split('.').last.toLowerCase();
+          if (!_audioExtensions.contains(ext)) continue;
+          scanned++;
+
+          final existing = existingByPath[entity.path];
+          if (existing != null) {
+            if (existing.bookmarkData == null) {
+              final bookmark = await BookmarkService.createBookmark(
+                entity.path,
+              );
+              if (bookmark != null) {
+                await LocalDatabase.updateTrack(
+                  existing.copyWith(bookmarkData: bookmark),
+                );
+              }
+            }
+            if (existing.trackNumber == null && existing.discNumber == null) {
+              tracksMissingOrder.add(existing);
+            }
+            continue;
+          }
+
+          if (await _importAudioFile(entity, skipExistingCheck: true)) {
+            imported++;
+          }
+        }
+
+        // Lightweight chunked header-only read (no cover art decoding) for
+        // already-imported tracks missing track/disc numbers.
+        if (tracksMissingOrder.isNotEmpty) {
+          final totalMissing = tracksMissingOrder.length;
+          statusNotifier.value = 'Syncing track numbers... 0 / $totalMissing';
+          final syncResult =
+              await TrackMetadataService.syncMissingOrderMetadata(
+            tracks: tracksMissingOrder,
+            useBookmarks: false,
+            onProgress: (processed, total, _) {
+              statusNotifier.value =
+                  'Syncing track numbers... $processed / $total';
+            },
+          );
+          updatedOrder = syncResult.updated;
+        }
+      } finally {
+        if (snackController == null) {
+          statusNotifier.dispose();
+        }
       }
 
       if (mounted) {
         ScaffoldMessenger.of(context).hideCurrentSnackBar();
+        final String summary;
+        if (imported > 0 && updatedOrder > 0) {
+          summary =
+              'Imported $imported new track${imported > 1 ? "s" : ""} '
+              '\u00b7 Updated track numbers for $updatedOrder track${updatedOrder > 1 ? "s" : ""} '
+              '($scanned files scanned)';
+        } else if (imported > 0) {
+          summary =
+              'Imported $imported new track${imported > 1 ? "s" : ""} (scanned $scanned files)';
+        } else if (updatedOrder > 0) {
+          summary =
+              'Updated track numbers for $updatedOrder track${updatedOrder > 1 ? "s" : ""} '
+              '($scanned files scanned)';
+        } else {
+          summary = 'No new tracks found ($scanned files scanned)';
+        }
+
+        final hasChanges = imported > 0 || updatedOrder > 0;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(
-              imported > 0
-                  ? 'Imported $imported new track${imported > 1 ? "s" : ""} (scanned $scanned files)'
-                  : 'No new tracks found ($scanned files scanned)',
-            ),
-            backgroundColor: imported > 0
+            content: Text(summary),
+            backgroundColor: hasChanges
                 ? context.colors.success
                 : context.colors.warning,
           ),
         );
-        if (imported > 0) _loadData();
+        if (hasChanges) _loadData();
       }
     } catch (e) {
       if (mounted) {

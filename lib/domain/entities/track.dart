@@ -3,6 +3,8 @@ class Track {
   final String title;
   final String artist;
   final String album;
+  final int? trackNumber;
+  final int? discNumber;
   final String filePath;
   final String? albumArtPath;
   final String? bookmarkData;
@@ -16,6 +18,8 @@ class Track {
     required this.title,
     required this.artist,
     this.album = '',
+    this.trackNumber,
+    this.discNumber,
     required this.filePath,
     this.albumArtPath,
     this.bookmarkData,
@@ -30,6 +34,10 @@ class Track {
     String? title,
     String? artist,
     String? album,
+    int? trackNumber,
+    bool clearTrackNumber = false,
+    int? discNumber,
+    bool clearDiscNumber = false,
     String? filePath,
     String? albumArtPath,
     String? bookmarkData,
@@ -43,6 +51,8 @@ class Track {
       title: title ?? this.title,
       artist: artist ?? this.artist,
       album: album ?? this.album,
+      trackNumber: clearTrackNumber ? null : (trackNumber ?? this.trackNumber),
+      discNumber: clearDiscNumber ? null : (discNumber ?? this.discNumber),
       filePath: filePath ?? this.filePath,
       albumArtPath: albumArtPath ?? this.albumArtPath,
       bookmarkData: bookmarkData ?? this.bookmarkData,
@@ -59,6 +69,8 @@ class Track {
       'title': title,
       'artist': artist,
       'album': album,
+      'trackNumber': trackNumber,
+      'discNumber': discNumber,
       'filePath': filePath,
       'albumArtPath': albumArtPath,
       'bookmarkData': bookmarkData,
@@ -70,11 +82,15 @@ class Track {
   }
 
   factory Track.fromMap(Map<String, dynamic> map) {
+    final rawTrackNum = map['trackNumber'] as int?;
+    final rawDiscNum = map['discNumber'] as int?;
     return Track(
       id: map['id'] as int?,
       title: map['title'] as String,
       artist: map['artist'] as String,
       album: map['album'] as String? ?? '',
+      trackNumber: rawTrackNum != null && rawTrackNum > 0 ? rawTrackNum : null,
+      discNumber: rawDiscNum != null && rawDiscNum > 0 ? rawDiscNum : null,
       filePath: map['filePath'] as String,
       albumArtPath: map['albumArtPath'] as String?,
       bookmarkData: map['bookmarkData'] as String?,
