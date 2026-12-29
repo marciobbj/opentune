@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:ui' show ImageByteFormat, instantiateImageCodec;
 
 import 'package:audio_metadata_reader/audio_metadata_reader.dart';
@@ -7,6 +8,8 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../../data/datasources/local_database.dart';
+import '../../domain/entities/track.dart';
 import 'bookmark_service.dart';
 import 'ffmpeg_manager.dart';
 
@@ -134,6 +137,19 @@ class MetadataWriteResult {
         warning = null;
 }
 
+/// Result of a lightweight batch sync of track/disc numbers.
+class TrackOrderSyncResult {
+  final int scanned;
+  final int updated;
+  final bool cancelled;
+
+  const TrackOrderSyncResult({
+    required this.scanned,
+    required this.updated,
+    this.cancelled = false,
+  });
+}
+
 /// Availability status for writing metadata directly to audio files.
 class FileWriteAvailability {
   final bool supportedOnPlatform;
@@ -255,6 +271,156 @@ class TrackMetadataService {
     final lower = rawKey.trim().toLowerCase();
     if (lower.startsWith('lyrics-')) return 'lyrics';
     return _keyAliases[lower] ?? lower;
+  }
+
+  /// Parses the leading positive integer from a `track` or `disc` tag value
+  /// (e.g. `"3/12"` -> `3`, `"04"` -> `4`, `"0"` or `""` -> `null`).
+  static int? parseLeadingPositiveInt(String? raw) {
+    if (raw == null) return null;
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+    final firstPart = trimmed.split('/').first.trim();
+    final parsed = int.tryParse(firstPart);
+    if (parsed == null || parsed <= 0) return null;
+    return parsed;
+  }
+
+  /// Reads ONLY `trackNumber` and `discNumber` headers for [filePaths] inside
+  /// a background isolate with `getImage: false` (no cover extraction/decoding,
+  /// no UI jank).
+  static Future<Map<String, ({int? trackNumber, int? discNumber})>>
+  readOrderMetadataBatch(List<String> filePaths) {
+    if (filePaths.isEmpty) return Future.value(const {});
+    return Isolate.run(() => _readOrderMetadataSync(filePaths));
+  }
+
+  static Map<String, ({int? trackNumber, int? discNumber})>
+  _readOrderMetadataSync(List<String> filePaths) {
+    final results = <String, ({int? trackNumber, int? discNumber})>{};
+    for (final path in filePaths) {
+      try {
+        final file = File(path);
+        if (!file.existsSync()) continue;
+        final meta = readMetadata(file, getImage: false);
+        final trackNum =
+            (meta.trackNumber != null && meta.trackNumber! > 0)
+                ? meta.trackNumber
+                : null;
+        final discNum =
+            (meta.discNumber != null && meta.discNumber! > 0)
+                ? meta.discNumber
+                : null;
+        if (trackNum != null || discNum != null) {
+          results[path] = (trackNumber: trackNum, discNumber: discNum);
+        }
+      } catch (_) {
+        // Ignore unreadable or untagged files without aborting the batch.
+      }
+    }
+    return results;
+  }
+
+  /// Lightweight, chunked sync of `trackNumber` and `discNumber` for [tracks]
+  /// (defaults to tracks currently missing both values in the local database).
+  ///
+  /// Processes small chunks in a background isolate (`getImage: false`),
+  /// releases macOS security-scoped bookmarks immediately after each chunk,
+  /// and writes updates in a single SQLite transaction per chunk.
+  static Future<TrackOrderSyncResult> syncMissingOrderMetadata({
+    List<Track>? tracks,
+    int? chunkSize,
+    bool useBookmarks = true,
+    void Function(int processed, int total, int updated)? onProgress,
+    bool Function()? isCancelled,
+    Future<Map<String, ({int? trackNumber, int? discNumber})>> Function(
+      List<String> filePaths,
+    )?
+    batchReader,
+  }) async {
+    final targets =
+        tracks ?? await LocalDatabase.getTracksMissingOrderMetadata();
+    final total = targets.length;
+    if (total == 0) {
+      onProgress?.call(0, 0, 0);
+      return const TrackOrderSyncResult(scanned: 0, updated: 0);
+    }
+
+    final effectiveChunkSize =
+        chunkSize ?? (useBookmarks && Platform.isMacOS ? 20 : 40);
+    final reader = batchReader ?? readOrderMetadataBatch;
+    var processed = 0;
+    var updated = 0;
+    var cancelled = false;
+
+    for (var start = 0; start < total; start += effectiveChunkSize) {
+      if (isCancelled?.call() == true) {
+        cancelled = true;
+        break;
+      }
+
+      final end = (start + effectiveChunkSize).clamp(0, total);
+      final chunk = targets.sublist(start, end);
+
+      final accessedBookmarkPaths = <String>[];
+      final pathToTrack = <String, Track>{};
+
+      try {
+        for (final track in chunk) {
+          var resolvedPath = track.filePath;
+          if (useBookmarks &&
+              Platform.isMacOS &&
+              track.bookmarkData != null &&
+              track.bookmarkData!.isNotEmpty) {
+            final started = await BookmarkService.startAccessing(
+              track.bookmarkData!,
+            );
+            if (started != null) {
+              accessedBookmarkPaths.add(started);
+              resolvedPath = started;
+            }
+          }
+          pathToTrack[resolvedPath] = track;
+        }
+
+        final metaByPath = await reader(pathToTrack.keys.toList());
+
+        final dbUpdates = <int, ({int? trackNumber, int? discNumber})>{};
+        for (final entry in metaByPath.entries) {
+          final track = pathToTrack[entry.key];
+          final trackId = track?.id;
+          if (trackId == null) continue;
+          final nextTrack = entry.value.trackNumber ?? track!.trackNumber;
+          final nextDisc = entry.value.discNumber ?? track!.discNumber;
+          if (nextTrack != track!.trackNumber || nextDisc != track.discNumber) {
+            dbUpdates[trackId] = (
+              trackNumber: entry.value.trackNumber,
+              discNumber: entry.value.discNumber,
+            );
+          }
+        }
+
+        if (dbUpdates.isNotEmpty) {
+          await LocalDatabase.updateTracksOrderMetadata(dbUpdates);
+          updated += dbUpdates.length;
+        }
+      } finally {
+        for (final accessed in accessedBookmarkPaths) {
+          await BookmarkService.stopAccessing(accessed);
+        }
+      }
+
+      processed = end;
+      onProgress?.call(processed, total, updated);
+
+      // Yield briefly to keep animations and input completely responsive.
+      await Future<void>.delayed(Duration.zero);
+    }
+
+    return TrackOrderSyncResult(
+      scanned: processed,
+      updated: updated,
+      cancelled: cancelled,
+    );
   }
 
   /// Resolves the FFmpeg executable path on desktop platforms, or `null`.

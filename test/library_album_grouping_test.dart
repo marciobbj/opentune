@@ -121,6 +121,8 @@ void main() {
       required String title,
       required String artist,
       String album = '',
+      int? trackNumber,
+      int? discNumber,
       Duration duration = const Duration(minutes: 3),
       DateTime? createdAt,
     }) {
@@ -130,6 +132,8 @@ void main() {
         title: title,
         artist: artist,
         album: album,
+        trackNumber: trackNumber,
+        discNumber: discNumber,
         filePath: '/tmp/track_$id.mp3',
         duration: duration,
         createdAt: ts,
@@ -341,6 +345,91 @@ void main() {
       expect(groups.last.name, 'Older Album');
     });
 
+    test('orders album tracks by discNumber then trackNumber with unnumbered tracks last', () {
+      final tracks = [
+        makeTrack(
+          id: 1,
+          title: 'Zebra Opening',
+          artist: 'Band',
+          album: 'Concept',
+          trackNumber: 1,
+        ),
+        makeTrack(
+          id: 2,
+          title: 'Alpha Finale',
+          artist: 'Band',
+          album: 'Concept',
+          trackNumber: 3,
+        ),
+        makeTrack(
+          id: 3,
+          title: 'Middle Song',
+          artist: 'Band',
+          album: 'Concept',
+          trackNumber: 2,
+        ),
+        makeTrack(
+          id: 4,
+          title: 'Bonus Track',
+          artist: 'Band',
+          album: 'Concept',
+        ),
+      ];
+
+      final group = AlbumGroup.groupTracks(tracks).single;
+      expect(group.hasTrackNumbers, isTrue);
+      expect(group.isMultiDisc, isFalse);
+      expect(group.tracks.map((t) => t.title).toList(), [
+        'Zebra Opening',
+        'Middle Song',
+        'Alpha Finale',
+        'Bonus Track',
+      ]);
+      expect(group.formatTrackNumberLabel(group.tracks[0]), '1');
+      expect(group.formatTrackNumberLabel(group.tracks[1]), '2');
+      expect(group.formatTrackNumberLabel(group.tracks[2]), '3');
+      expect(group.formatTrackNumberLabel(group.tracks[3]), isNull);
+    });
+
+    test('orders multi-disc albums by disc then track and formats disc.track labels', () {
+      final tracks = [
+        makeTrack(
+          id: 1,
+          title: 'Disc 2 Track 1',
+          artist: 'Pink Floyd',
+          album: 'The Wall',
+          discNumber: 2,
+          trackNumber: 1,
+        ),
+        makeTrack(
+          id: 2,
+          title: 'Disc 1 Track 2',
+          artist: 'Pink Floyd',
+          album: 'The Wall',
+          discNumber: 1,
+          trackNumber: 2,
+        ),
+        makeTrack(
+          id: 3,
+          title: 'Disc 1 Track 1',
+          artist: 'Pink Floyd',
+          album: 'The Wall',
+          trackNumber: 1,
+        ),
+      ];
+
+      final group = AlbumGroup.groupTracks(tracks).single;
+      expect(group.isMultiDisc, isTrue);
+      expect(group.tracks.map((t) => t.title).toList(), [
+        'Disc 1 Track 1',
+        'Disc 1 Track 2',
+        'Disc 2 Track 1',
+      ]);
+      expect(group.formatTrackNumberLabel(group.tracks[0]), '1.1');
+      expect(group.formatTrackNumberLabel(group.tracks[1]), '1.2');
+      expect(group.formatTrackNumberLabel(group.tracks[2]), '2.1');
+    });
+
     test('formats total duration cleanly', () {
       expect(AlbumGroup.formatTotalDuration(Duration.zero), '');
       expect(
@@ -474,17 +563,24 @@ void main() {
 
       final now = DateTime(2026, 1, 1);
       final files = [
-        ('bohemian.mp3', 'Bohemian Rhapsody', 'Queen', 'A Night at the Opera'),
-        ('love.mp3', 'Love of My Life', 'Queen', 'A Night at the Opera'),
-        ('abbey.mp3', 'Come Together', 'The Beatles', 'Abbey Road'),
+        (
+          'bohemian.mp3',
+          'Bohemian Rhapsody',
+          'Queen',
+          'A Night at the Opera',
+          11,
+        ),
+        ('love.mp3', 'Love of My Life', 'Queen', 'A Night at the Opera', 9),
+        ('abbey.mp3', 'Come Together', 'The Beatles', 'Abbey Road', null),
       ];
-      for (final (filename, title, artist, album) in files) {
+      for (final (filename, title, artist, album, trackNum) in files) {
         final f = File('${tempDbDir.path}/$filename')..writeAsBytesSync([0]);
         await LocalDatabase.insertTrack(
           Track(
             title: title,
             artist: artist,
             album: album,
+            trackNumber: trackNum,
             filePath: f.path,
             duration: const Duration(minutes: 4),
             createdAt: now,
@@ -545,6 +641,9 @@ void main() {
 
         // Initially in Tracks mode: all 4 track sort chips are shown
         expect(find.text('ALL TRACKS'), findsOneWidget);
+        // Track numbers are NOT shown in the flat Tracks list
+        expect(find.text('11'), findsNothing);
+        expect(find.text('9'), findsNothing);
         expect(find.widgetWithText(ChoiceChip, 'Date Added'), findsOneWidget);
         expect(find.widgetWithText(ChoiceChip, 'Title'), findsOneWidget);
         expect(find.widgetWithText(ChoiceChip, 'Artist'), findsOneWidget);
@@ -576,6 +675,13 @@ void main() {
         expect(find.byType(NavigationBar), findsOneWidget);
         expect(find.text('Bohemian Rhapsody'), findsOneWidget);
         expect(find.text('Love of My Life'), findsOneWidget);
+        // Track numbers ARE shown in AlbumDetailView and ordered 9 -> 11
+        expect(find.text('9'), findsOneWidget);
+        expect(find.text('11'), findsOneWidget);
+        expect(
+          tester.getTopLeft(find.text('Love of My Life')).dy,
+          lessThan(tester.getTopLeft(find.text('Bohemian Rhapsody')).dy),
+        );
         expect(find.text('Come Together'), findsNothing);
 
         // Swipe right on a track inside AlbumDetailView adds it to queue
